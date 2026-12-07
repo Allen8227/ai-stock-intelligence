@@ -120,12 +120,19 @@ def dated_ot_inst(payload,date,minimum=200):
         t=locate(lambda x:'投信' in x and ('買賣超' in x or '淨買' in x))
         d=locate(lambda x:'自營商' in x and '外資' not in x and '外陸資' not in x and '自行' not in x and '避險' not in x and ('買賣超' in x or '淨買' in x))
         total=locate(lambda x:('三大法人' in x or '合計' in x) and '自營商' not in x and ('買賣超' in x or '淨買' in x))
+        grouped=fields==['代號','名稱']+['買進股數','賣出股數','買賣超股數']*7+['三大法人買賣超股數合計']
+        if grouped:c,f,t,d,total=0,4,13,22,23
         if None in (c,f,t,d,total):continue
         out={}
         for row in table.get('data',[]):
             if len(row)<=max(c,f,t,d,total):continue
             k=str(row[c]).strip()
             if not re.fullmatch(r'[1-9][0-9]{3}',k):continue
+            if grouped:
+                nums=[number(v) for v in row[2:24]]
+                if len(nums)!=22 or any(v is None for v in nums):continue
+                if any(nums[i]-nums[i+1]!=nums[i+2] for i in range(0,21,3)):continue
+                if nums[2]+nums[5]!=nums[8] or nums[14]+nums[17]!=nums[20]:continue
             record=inst_record(row[f],row[t],row[d],row[total])
             if record:out[k]=record
         if len(out)>=minimum:return out
@@ -206,6 +213,10 @@ def selftest():
     fields=['代號','名稱','前資餘額(張)','資買','資賣','現償','資餘額','資屬證金','資使用率(%)','資限額','前券餘額(張)','券賣','券買','券償','券餘額','券屬證金','券使用率(%)','券限額','資券相抵(張)','備註']
     p={'stat':'ok','date':'115/12/07','tables':[{'fields':fields,'data':[['3324','Test','100','20','10','0','110','0','10','1000','5','2','1','0','6','0','1','100','0','']]}]}
     assert ot_margin_dated(p,'2026-12-07',1)['3324']['margin_change']==10
+    fields=['代號','名稱']+['買進股數','賣出股數','買賣超股數']*7+['三大法人買賣超股數合計']
+    row=['3324','Test',100,20,80,10,5,5,110,25,85,40,20,20,30,20,10,2,7,-5,32,27,5,105]
+    p={'stat':'ok','date':'115/12/07','tables':[{'fields':fields,'data':[row]}]}
+    assert dated_ot_inst(p,'2026-12-07',1)['3324']['total']==105
     print('Credit validation passed')
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--self-test',action='store_true');a=p.parse_args()
