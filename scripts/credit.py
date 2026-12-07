@@ -31,7 +31,7 @@ def tw_margin(payload,date):
     if len(out)<300: raise ValueError('TWSE margin validated rows '+str(len(out))+'; fields '+str([t.get('fields') for t in payload.get('tables',[])])[:400])
     return out
 def ot_margin(rows,date,minimum=200):
-    if not snapshot_date(rows,date): raise ValueError('TPEx margin date mismatch')
+    if not snapshot_date(rows,date): raise ValueError('TPEx margin date mismatch; returned '+str(sorted({str(first(r,'Date','日期')) for r in rows})[:4]))
     out={}
     for r in rows:
         c=code(r)
@@ -40,6 +40,36 @@ def ot_margin(rows,date,minimum=200):
         if m: out[c]=m
     if len(out)<minimum: raise ValueError('TPEx margin insufficient validated rows '+str(len(out)))
     return out
+
+def ot_margin_dated(payload,date):
+    if str(payload.get('stat','')).lower()!='ok':raise ValueError('TPEx dated margin status not OK')
+    from update import confirmed_tpex_date
+    out={}
+    for table in payload.get('tables',[]):
+        if not confirmed_tpex_date(payload,table,date):continue
+        fields=[norm(x) for x in table.get('fields',[])]
+        if len(fields)<12 or not any('代號' in x for x in fields[:2]):continue
+        # Accept only unambiguous explicitly labelled balance columns; never guess offsets.
+        def find(*names):
+            return next((i for i,x in enumerate(fields) if any(norm(n)==x for n in names)),None)
+        mp=find('融資前日餘額','融資前資餘額','融資前餘額')
+        mt=find('融資今日餘額','融資餘額','融資今餘額')
+        sp=find('融券前日餘額','融券前券餘額','融券前餘額')
+        st=find('融券今日餘額','融券餘額','融券今餘額')
+        ml=find('融資限額');nt=find('備註','註記')
+        # Grouped headers may repeat 前日餘額 and 今日餘額; require both repeated labels in order.
+        if None in (mp,mt,sp,st):
+            prev=[i for i,x in enumerate(fields) if x in ('前日餘額','前日','前餘額')]
+            curr=[i for i,x in enumerate(fields) if x in ('今日餘額','今日','今餘額')]
+            if len(prev)==2 and len(curr)==2 and prev[0]<curr[0]<prev[1]<curr[1]:mp,mt,sp,st=prev[0],curr[0],prev[1],curr[1]
+        if None in (mp,mt,sp,st):continue
+        for r in table.get('data',[]):
+            if len(r)<len(fields) or not re.fullmatch(r'[1-9][0-9]{3}',str(r[0]).strip()):continue
+            m=margin_record(r[mp],r[mt],r[sp],r[st],r[ml] if ml is not None else None,r[nt] if nt is not None else None)
+            if m:out[str(r[0]).strip()]=m
+    if len(out)<200:raise ValueError('TPEx dated margin insufficient verified rows '+str(len(out))+'; fields '+str([t.get('fields') for t in payload.get('tables',[])])[:300])
+    return out
+
 def inst_record(f,t,d,total):
     vals=list(map(number,(f,t,d,total)))
     if any(v is None or v!=int(v) for v in vals): return None
@@ -49,9 +79,12 @@ def inst_record(f,t,d,total):
 def tw_inst(payload,date,minimum=300):
     if payload.get('stat')!='OK' or not datecheck(payload.get('date'),date): raise ValueError('TWSE institutional date mismatch')
     fields=[norm(x) for x in payload.get('fields',[])]
-    def locate(test): return next(i for i,x in enumerate(fields) if test(x))
+    def locate(test):
+        matches=[i for i,x in enumerate(fields) if test(x)]
+        if len(matches)!=1:raise ValueError('Institutional field ambiguous/missing; fields '+str(fields)[:400])
+        return matches[0]
     c=locate(lambda x:'證券代號' in x)
-    f=locate(lambda x:'外資及陸資' in x and '不含外資自營商' in x and '買賣超' in x)
+    f=locate(lambda x:('外陸資' in x or '外資及陸資' in x) and '不含外資自營商' in x and '買賣超' in x)
     t=locate(lambda x:'投信買賣超' in x)
     d=locate(lambda x:'自營商買賣超股數' in x and '自行買賣' not in x and '避險' not in x and '外資' not in x)
     total=locate(lambda x:'三大法人買賣超' in x)
@@ -82,7 +115,11 @@ def run():
     records={};status={}
     for key,url,fn in sources:
         try:
-            records[key]=fn(get(url),date)
+            try: records[key]=fn(get(url),date)
+            except Exception:
+                if key!='margin_tpex':raise
+                url='https://www.tpex.org.tw/www/zh-tw/margin/balance?'+urllib.parse.urlencode({'date':date.replace('-','/'),'response':'json'})
+                records[key]=ot_margin_dated(get(url),date)
             status[key]={'ok':True,'date':date,'count':len(records[key]),'source':url,'fetched':now().isoformat(timespec='seconds')}
         except Exception as e:
             records[key]=prior.get('records',{}).get(key,{})
@@ -108,6 +145,8 @@ def selftest():
     assert ot_margin([row],'2026-12-07',1)['2330']['short_change']==1
     try: ot_margin([row],'2026-12-04',1);assert False
     except ValueError:pass
+    p={'stat':'OK','date':'20261207','fields':['證券代號','外陸資買賣超股數(不含外資自營商)','投信買賣超股數','自營商買賣超股數','三大法人買賣超股數'],'data':[['2330','100','20','-10','110']]}
+    assert tw_inst(p,'2026-12-07',1)['2330']['foreign']==100
     print('Credit validation passed')
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--self-test',action='store_true');a=p.parse_args()
