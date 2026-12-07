@@ -48,3 +48,8 @@ python -m http.server 8000 --directory site
 - Existing V1.5.x snapshots remain intact; archive version filter and filtered CSV identify model version. V1.6 snapshots wait until both markets' core and risk sources are confirmed. No retrospective picks.
 - Optional browser-local workspace account: salted PBKDF2-SHA256 verifier; watchlist and volume setting separate by local profile. Public GitHub Pages remains public, no server authentication, admin roles, recovery, or cross-device sync. Do not reuse sensitive passwords.
 - `node scripts/test_selection_v16.js` runs five deterministic fixture suites; the original five audit suites remain in `scripts/audit.js`. Deployment/data refresh status is reported by GitHub Actions.
+
+
+## V1.6.1
+
+Home shows up to ten research candidates from verified and pending-risk pools, with up to two low-volatility priorities and max three per sector. Pending candidates never enter formal picks or the archive. TWSE date-validated official HTML reports are attempted when the OpenAPI lacks confirmation; stale or invalid reports do not clear risk. TPEx still requires positive date evidence. Existing data and schedules remain unchanged.
