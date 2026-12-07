@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/daily.yml', 'scripts/research.py']
+    paths: ['.github/workflows/daily.yml', 'scripts/research.py', 'scripts/credit.py']
   schedule:
     - cron: '17 10,13 * * 1-5'
     - cron: '17 0 * * 2-6'
@@ -41,11 +41,15 @@ jobs:
         run: python scripts/research.py --self-test
       - name: Collect company industry, financial and announcement data
         run: python scripts/research.py
+      - name: Validate credit data parsers
+        run: python scripts/credit.py --self-test
+      - name: Collect dated margin and institutional flows
+        run: python scripts/credit.py
       - name: Save historical state and website data
         run: |
           git config user.name 'stock-intelligence-bot'
           git config user.email 'stock-intelligence-bot@users.noreply.github.com'
-          git add state.json.gz site/data.json site/research.json
+          git add state.json.gz site/data.json site/research.json site/credit.json
           if ! git diff --cached --quiet; then
             git commit -m 'Update daily stock research data'
             git pull --rebase origin main
