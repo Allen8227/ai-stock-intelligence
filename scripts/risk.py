@@ -27,7 +27,7 @@ def parse(rows,key,date):
         valid+=1
         if not re.fullmatch(r'[1-9][0-9]{3}',c) or d>date:continue
         if key.startswith('notice'):
-            if d==date:out[c]={'type':'注意股','date':d}
+            if d==date:out[c]={'type':'注意股','date':d,'name':str(first(r,'Name','CompanyName','SecuritiesCompanyName','證券名稱','公司名稱') or ''),'official_count':str(first(r,'NumberOfAnnouncement','NumberOfAnnouncements','累計次數','累計公告次數') or ''),'reason':str(first(r,'TradingInfoForAttention','AttentionInformation','AttentionTradingInformation','注意交易資訊','公布注意交易資訊') or '')}
         else:
             p=first(r,'DispositionPeriod','DisposalPeriod','處置期間','處置起訖期間','處置起迄期間','處置起訖日期')
             ds=dates_in(p)
@@ -75,7 +75,7 @@ def report_parse(html,key,date):
         if '證券代號' in row and ('日期' in row if notice else '公布日期' in row):header=True;continue
         if not row or not re.fullmatch(r'\d+',row[0].strip()):continue
         if notice and len(row)>=8:
-            rows.append({'Code':row[1],'Date':row[5]})
+            rows.append({'Code':row[1],'Name':row[2],'NumberOfAnnouncement':row[3],'TradingInfoForAttention':row[4],'Date':row[5]})
         elif not notice and len(row)>=9:
             rows.append({'Code':row[2],'Date':row[1],'DispositionPeriod':row[6]})
         else:raise ValueError('Official report row shape changed')
@@ -95,11 +95,90 @@ def report_fetch(key,date):
     with urllib.request.urlopen(req,timeout=25) as f:html=f.read().decode('utf-8-sig')
     return (*report_parse(html,key,date),url)
 
+
+def date_text(s):
+    return re.sub(r'(\d{3,4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日',r'\1/\2/\3',str(s))
+def warning_twse(html,date):
+    p=ReportParser();p.feed(html);body=' '.join(p.text)
+    m=re.search(r'(\d{3,4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(?:公布注意累計次數可能達處置標準|達本公司.{0,25}公布注意交易資訊.{0,20}累計次數異常)',body)
+    if not m or parsedate('/'.join(m.groups()))!=date:raise ValueError('Warning report date unverified')
+    out={};header=False
+    for row in p.rows:
+        if '證券代號' in row and any('情形' in x for x in row):header=True;continue
+        if len(row)>=4 and re.fullmatch(r'\d+',row[0]) and re.fullmatch(r'[1-9]\d{3}',row[1]):
+            if not row[3].strip():raise ValueError('Missing warning reason')
+            out[row[1]]={'name':row[2],'detail':row[3],'date':date}
+    if not header:raise ValueError('Warning report columns missing')
+    if not out and not re.search(r'查無資料|無符合|沒有符合|無資料|No Data',body,re.I):raise ValueError('No explicit warning rows (could be non-stock securities)')
+    return out
+def warning_tpex(rows,date):
+    if not isinstance(rows,list) or not rows:raise ValueError('Undated or empty warning response')
+    out={};dated=0
+    for x in rows:
+        d=parsedate(first(x,'Date','AnnouncementDate','TradingDate','資料日期','公布日期','日期'))
+        if d!=date:continue
+        dated+=1;c=code(x)
+        if not re.fullmatch(r'[1-9]\d{3}',c):continue
+        detail=first(x,'TradingInfoForAttention','TradingWarningNote','WarningNote','Note','Description','AttentionInformation','近期達本中心「公布注意交易資訊」標準之情形','近期達本中心公布注意交易資訊標準之情形','公布注意累計次數異常情形')
+        if not detail:
+            # Preserve original source text only when a uniquely identified description exists.
+            options=[str(v) for k,v in x.items() if v and re.search(r'note|reason|description|condition|warning|attention|情形|原因',str(k),re.I) and not re.search(r'date|code|name',str(k),re.I)]
+            detail=options[0] if len(options)==1 else None
+        if not detail:raise ValueError('Warning detail field unrecognized')
+        out[c]={'name':str(first(x,'Name','CompanyName','SecuritiesCompanyName','證券名稱','公司名稱') or ''),'detail':str(detail),'date':date}
+    if not dated:raise ValueError('Warning date not confirmed')
+    return out
+def collect_warnings(date):
+    sources={'twse':'https://www.twse.com.tw/announcement/notetrans?response=html&date='+date.replace('-',''),'tpex':'https://www.tpex.org.tw/openapi/v1/tpex_trading_warning_note'}
+    out={};status={}
+    for market,url in sources.items():
+        try:
+            if market=='twse':
+                req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 TaiwanMarketResearch/1.0','Accept':'text/html'})
+                with urllib.request.urlopen(req,timeout=25) as f:rows=warning_twse(f.read().decode('utf-8-sig'),date)
+            else:rows=warning_tpex(get(url),date)
+            out[market]=rows;status[market]={'ok':True,'date':date,'source':url,'count':len(rows)}
+        except Exception as exc:out[market]={};status[market]={'ok':False,'date':date,'source':url,'error':str(exc)[:250]}
+    return out,status
+def observed_notices(rows,date,calendar):
+    # Only positively observed notice dates; absence in an incomplete feed is NOT clearance.
+    out={};days=set(calendar)
+    if not isinstance(rows,list):return out
+    for row in rows:
+        d=parsedate(first(row,'Date','AnnouncementDate','公布日期','公告日期','發佈日期','TradingDate','AttentionDate','DateOfAnnouncement'));c=code(row)
+        if d in days and d<=date and re.fullmatch(r'[1-9]\d{3}',c):out.setdefault(c,set()).add(d)
+    return {c:sorted(ds) for c,ds in out.items()}
+def history_twse(date,calendar):
+    if not calendar:return {}
+    url='https://www.twse.com.tw/announcement/notice?'+urllib.parse.urlencode({'response':'html','startDate':calendar[0].replace('-',''),'endDate':date.replace('-','')})
+    req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 TaiwanMarketResearch/1.0','Accept':'text/html'})
+    with urllib.request.urlopen(req,timeout=25) as f:html=f.read().decode('utf-8-sig')
+    p=ReportParser();p.feed(html);body=' '.join(p.text)
+    m=re.search(r'公布注意有價證券資訊\s*[（(]([^）)]+)[）)]',body)
+    if not m:raise ValueError('Historical notice range missing')
+    ds=dates_in(date_text(m.group(1)))
+    if len(ds)<2 or ds[0]!=calendar[0] or ds[1]!=date:raise ValueError('Historical notice range mismatch')
+    rows=[];header=False
+    for row in p.rows:
+        if '證券代號' in row and '日期' in row:header=True;continue
+        if len(row)>=8 and re.fullmatch(r'\d+',row[0]):rows.append({'Code':row[1],'Date':row[5]})
+    if not header or not rows:raise ValueError('Historical notice rows missing')
+    return observed_notices(rows,date,calendar)
+def merge_observed(old,new,calendar):
+    return {c:sorted((set(old.get(c,[]))|set(new.get(c,[])))&set(calendar)) for c in set(old)|set(new) if (set(old.get(c,[]))|set(new.get(c,[])))&set(calendar)}
+
 def run():
-    date=json.loads((SITE/'data.json').read_text())['date'];status={};records={}
+    data=json.loads((SITE/'data.json').read_text());date=data['date'];status={};records={}
+    calendar=sorted({b[0] for x in data.get('stocks',[]) if x.get('code')=='0050' for b in x.get('bars',[]) if b[0]<=date})[-30:]
+    if date not in calendar:calendar=sorted(set(calendar+[date]))[-30:]
+    try:previous=json.loads((SITE/'risk.json').read_text()).get('notice_history',{})
+    except (OSError,ValueError):previous={}
+    history={m:merge_observed(previous.get(m,{}),{},calendar) for m in ('twse','tpex')};history_status={}
     for k,url in SOURCES.items():
         try:
-            flags,latest,n=parse(get(url),k,date)
+            raw=get(url);flags,latest,n=parse(raw,k,date)
+            if k.startswith('notice'):
+                market=k.split('_')[1];history[market]=merge_observed(history[market],observed_notices(raw,date,calendar),calendar)
             records[k]=flags;status[k]={'ok':True,'latest_record':latest,'date_confirmed':latest==date,'count':len(flags),'source':url,'fetched':now().isoformat(timespec='seconds'),'rows':n}
         except Exception as e:
             records[k]={};status[k]={'ok':False,'date_confirmed':False,'count':0,'source':url,'error':str(e)[:350]}
@@ -109,9 +188,22 @@ def run():
                 records[k]={**records[k],**flags};status[k]={'ok':True,'date_confirmed':True,'latest_record':latest,'count':len(records[k]),'source':url,'fetched':now().isoformat(timespec='seconds'),'rows':n,'method':'official dated HTML report'}
             except Exception as e:status[k]['fallback_error']=str(e)[:250]
         print(k,status[k],flush=True)
-    save_json(SITE/'risk.json',{'date':date,'updated':now().isoformat(timespec='seconds'),'records':records,'status':status})
+    for market in ('twse','tpex'):
+        today={c:[date] for c in records.get('notice_'+market,{})};history[market]=merge_observed(history[market],today,calendar)
+    try:
+        history['twse']=merge_observed(history['twse'],history_twse(date,calendar),calendar);history_status['twse']={'ok':True,'start':calendar[0],'end':date}
+    except Exception as exc:history_status['twse']={'ok':False,'error':str(exc)[:250]}
+    history_status['tpex']={'ok':status.get('notice_tpex',{}).get('ok',False),'note':'observed dated records only; not full history'}
+    warnings,warning_status=collect_warnings(date)
+    save_json(SITE/'risk.json',{'date':date,'updated':now().isoformat(timespec='seconds'),'records':records,'status':status,'notice_history':history,'history_status':history_status,'warning_records':warnings,'warning_status':warning_status,'calendar':calendar})
 def selftest():
     assert parsedate('*115/12/7')=='2026-12-07'
+    wh='<h2>115年12月07日 公布注意累計次數可能達處置標準之有價證券一覽表</h2><table><tr><th>編號</th><th>證券代號</th><th>證券名稱</th><th>近期達本公司標準之情形</th></tr><tr><td>1</td><td>2330</td><td>台積電</td><td>連續二次</td></tr></table>'
+    assert warning_twse(wh,'2026-12-07')['2330']['detail']=='連續二次'
+    try:warning_twse(wh,'2026-12-08');assert False
+    except ValueError:pass
+    assert warning_tpex([{'Date':'1151207','Code':'2330','Note':'連續二次'}],'2026-12-07')['2330']['detail']=='連續二次'
+    assert merge_observed({'2330':['2026-12-04','2026-12-07']},{'2330':['2026-12-07']},['2026-12-07'])=={'2330':['2026-12-07']}
     notice='<h2>公布注意有價證券資訊 (115年12月07日 至 115年12月07日 全部上市有價證券)</h2><table><tr><th>編號</th><th>證券代號</th><th>證券名稱</th><th>累計次數</th><th>注意交易資訊</th><th>日期</th><th>收盤價</th><th>本益比</th></tr><tr><td>1</td><td>2330</td><td>台積電</td><td>1</td><td>測試</td><td>115.12.07</td><td>100</td><td>20</td></tr></table>'
     assert '2330' in report_parse(notice,'notice_twse','2026-12-07')[0]
     try:report_parse(notice,'notice_twse','2026-12-08');assert False

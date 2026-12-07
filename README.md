@@ -53,3 +53,8 @@ python -m http.server 8000 --directory site
 ## V1.6.1
 
 Home shows up to ten research candidates from verified and pending-risk pools, with up to two low-volatility priorities and max three per sector. Pending candidates never enter formal picks or the archive. TWSE date-validated official HTML reports are attempted when the OpenAPI lacks confirmation; stale or invalid reports do not clear risk. TPEx still requires positive date evidence. Existing data and schedules remain unchanged.
+
+
+### V1.6.1 surveillance radar
+
+Daily risk collector additionally records positive observed notice dates (distinct market days; lower bound, not legal count), TWSE historical notice report and official cumulative-warning lists. Same-date verification required before a warning can be labeled next-business-day conditional disposition. Existing strict selection and four original risk sources remain unchanged. Missing sources are explicitly marked; no estimated deadline for ordinary attention stocks. Official announced disposal periods take precedence.
