@@ -3,7 +3,10 @@
 'use strict';
 const fmt=(v,d=0)=>v==null?'—':Number(v).toLocaleString('zh-TW',{minimumFractionDigits:d,maximumFractionDigits:d});
 const pct=v=>v==null?'—':(v>0?'+':'')+fmt(v,2)+'%';
-function build(data,research,credit,risk){
+const VOLUME_TIERS=[1000,5000,10000];
+const normalizeLots=n=>VOLUME_TIERS.includes(Number(n))?Number(n):1000;
+function build(data,research,credit,risk,minLots=1000){
+minLots=normalizeLots(minLots);const minShares=minLots*1000;
 const marketDates=(data.stocks.find(r=>r.code==='0050')?.bars||[]).map(b=>b[0]);
 const meta=(r,p)=>research?.records?.[p+'_'+(r.market==='TWSE'?'twse':'tpex')]?.[r.code]||null;
 function creditRow(r,p){const k=p+'_'+(r.market==='TWSE'?'twse':'tpex');return credit?.date===data.date&&credit.status?.[k]?.date===data.date?credit.records?.[k]?.[r.code]||null:null}
@@ -36,7 +39,7 @@ function assess(r){
   ['融資融券',!m?null:(m.margin_prev===0?m.margin===0:m.margin_pct<=10)&&!(m.short_margin_pct!==null&&m.short_margin_pct>=60)&&!(m.margin===0&&m.short>0)&&!(m.margin_limit_pct!==null&&m.margin_limit_pct>=80)&&!/[!ABCDOX@%*]/i.test(m.note||''),'融資日增≤10%（前餘0不接受新增加）；券資比＜60%；已知限額使用率＜80%；無限制或異常註記',20],
   ['量價動能',!Number.isFinite(r.vr)||!Number.isFinite(r.rsi)||!Number.isFinite(r.pct)?null:r.vr>=1&&r.vr<=5&&r.rsi>=50&&r.rsi<=75&&r.pct>=-2&&r.pct<=6&&tr.extension!==null&&tr.extension<=15,'量比1–5、RSI 50–75、日漲跌−2%至+6%、距MA20不超過15%',15],
   ['基本面',!Number.isFinite(rev?.yoy)?null:rev.yoy>0&&!(Number.isFinite(v?.pe)&&v.pe>60),'最新公告月營收年增正值；已知本益比不高於60倍（缺估值列提示）',10],
-  ['流動性',Number.isFinite(r.volume)&&Number.isFinite(r.close)?r.volume>=300000&&r.close*r.volume>=50000000:null,'成交至少300張、估算成交值至少5,000萬元',5]
+  ['流動性',Number.isFinite(r.volume)&&Number.isFinite(r.close)?r.volume>=minShares&&r.close*r.volume>=50000000:null,'成交至少'+minLots.toLocaleString('zh-TW')+'張、估算成交值至少5,000萬元',5]
  ];
  const pass=checks.filter(x=>x[1]===true).length,unknown=checks.filter(x=>x[1]===null).length,failed=checks.filter(x=>x[1]===false).length;
  const total=checks.reduce((a,x)=>a+(x[1]===true?x[3]:0),0);
@@ -46,11 +49,11 @@ function assess(r){
  return {r,tr,inst,m,rev,industry,v,five,ten,twenty,ratio,checks,pass,unknown,failed,total,strict,risks,quality,sector,guard};
 }
 
-const all=data.mode==='live'?data.stocks.filter(r=>/^[1-9][0-9]{3}$/.test(r.code)&&r.score!=null&&r.volume>=100000).map(assess):[];
+const all=data.mode==='live'?data.stocks.filter(r=>/^[1-9][0-9]{3}$/.test(r.code)&&r.score!=null&&r.volume>=minShares).map(assess):[];
 const sort=(a,b)=>Number(b.strict)-Number(a.strict)||b.total-a.total||b.quality-a.quality||b.r.close*b.r.volume-a.r.close*a.r.volume||a.r.code.localeCompare(b.r.code);
 const strict=all.filter(x=>x.strict).sort(sort);
 const watch=all.filter(x=>!x.guard.blocked&&(x.strict||x.checks[0][1]===true&&x.checks[3][1]===true&&x.checks[5][1]===true)).sort(sort);
-return {assess,strict,watch,sectors:[...sectorMap.values()].sort((a,b)=>Number(b.strong)-Number(a.strong)||(b.relative??-Infinity)-(a.relative??-Infinity)),benchmark,marketWeak:marketIsWeak(),excluded:all.filter(x=>x.guard.blocked).length};
+return {assess,strict,watch,minLots,sectors:[...sectorMap.values()].sort((a,b)=>Number(b.strong)-Number(a.strong)||(b.relative??-Infinity)-(a.relative??-Infinity)),benchmark,marketWeak:marketIsWeak(),excluded:all.filter(x=>x.guard.blocked).length};
 }
-return {build};
+return {build,normalizeLots,VOLUME_TIERS};
 });
