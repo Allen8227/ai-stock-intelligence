@@ -22,6 +22,9 @@ jobs:
       artifact: ${{ steps.artifact.outputs.name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -40,8 +43,11 @@ jobs:
           git add state.json.gz site/data.json
           if ! git diff --cached --quiet; then
             git commit -m 'Update daily stock research data'
-            git push
+            git pull --rebase origin main
+            git push origin HEAD:main
           fi
+      - name: Sync latest published UI
+        run: git pull --ff-only origin main
       - uses: actions/configure-pages@v5
       - id: artifact
         run: echo "name=github-pages-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
