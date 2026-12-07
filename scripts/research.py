@@ -1,23 +1,25 @@
 """V1.3: public company metadata, monthly revenue, valuation and announcements.
 Independent of trading history. Source failures retain previously verified data with explicit status.
 """
-import json, re, argparse
+import json, re, argparse, csv, io, urllib.request
 from update import SITE, get, number, now, date_of, save_json
 TW='https://openapi.twse.com.tw/v1/'
 OT='https://www.tpex.org.tw/openapi/v1/'
 SECTORS={'01':'水泥工業','02':'食品工業','03':'塑膠工業','04':'紡織纖維','05':'電機機械','06':'電器電纜','08':'玻璃陶瓷','09':'造紙工業','10':'鋼鐵工業','11':'橡膠工業','12':'汽車工業','14':'建材營造','15':'航運業','16':'觀光餐旅','17':'金融保險','18':'貿易百貨','19':'綜合','20':'其他','21':'化學工業','22':'生技醫療','23':'油電燃氣','24':'半導體','25':'電腦及週邊設備','26':'光電','27':'通信網路','28':'電子零組件','29':'電子通路','30':'資訊服務','31':'其他電子','32':'文化創意','33':'農業科技','35':'綠能環保','36':'數位雲端','37':'運動休閒','38':'居家生活','80':'管理股票'}
 def first(r,*keys):
+    normalized={str(k).strip().replace(' ','').lower():v for k,v in r.items()}
     for k in keys:
-        if k in r and r[k] not in (None,''): return r[k]
+        value=normalized.get(k.strip().replace(' ','').lower())
+        if value not in (None,''): return value
     return None
-def code(r): return str(first(r,'公司代號','證券代號','股票代號','Code','SecuritiesCompanyCode','SecuritiesCode') or '').strip()
+def code(r): return str(first(r,'公司代號','證券代號','股票代號','Code','SecuritiesCompanyCode','SecuritiesCode','CompanyCode','CompanyID','CompanyNo','SecuritiesCompanyID') or '').strip()
 def dateval(v):
     try: return date_of(v)
     except (ValueError,TypeError): return None
 def master(rows):
     result={}
     for r in rows:
-        c=code(r); raw=str(first(r,'產業別','IndustryCode','IndustryCategory') or '').strip()
+        c=code(r); raw=str(first(r,'產業別','產業類別','IndustryCode','IndustryCategory','Industry','IndustryType','IndustryClassification') or '').strip()
         if not re.fullmatch(r'[1-9][0-9]{3}',c) or not raw: continue
         raw=raw.zfill(2) if raw.isdigit() else raw
         sector=SECTORS.get(raw) if raw.isdigit() else raw
@@ -45,7 +47,7 @@ def valuation(rows,market_date):
         if date and date>market_date: continue
         pe=number(first(r,'PEratio','PERatio','本益比','P/E Ratio','PriceEarningRatio'))
         pb=number(first(r,'PBratio','PBRatio','股價淨值比','PriceBookRatio','P/B Ratio'))
-        dy=number(first(r,'DividendYield','殖利率(%)','殖利率','Yield'))
+        dy=number(first(r,'DividendYield','DividendYield(%)','殖利率(%)','殖利率','Yield','YieldRate','DividendRate'))
         if not re.fullmatch(r'[1-9][0-9]{3}',c) or all(x is None for x in (pe,pb,dy)): continue
         result[c]={'date':date,'pe':pe,'pb':pb,'yield':dy}
     return result
@@ -56,6 +58,15 @@ def announcements(rows):
         if c and title and date and date<=now().date().isoformat():
             out.append({'code':c,'date':date,'time':str(first(r,'發言時間','Time') or ''),'title':title[:300]})
     return sorted(out,key=lambda x:(x['date'],x['time']),reverse=True)[:150]
+def get_master_csv():
+    url='https://mopsfin.twse.com.tw/opendata/t187ap03_O.csv'
+    req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 TaiwanStockResearch/1.0'})
+    with urllib.request.urlopen(req,timeout=30) as f:
+        raw=f.read()
+    for encoding in ('utf-8-sig','cp950','big5'):
+        try: return list(csv.DictReader(io.StringIO(raw.decode(encoding))))
+        except UnicodeDecodeError: continue
+    raise ValueError('Cannot decode official company CSV')
 def run():
     path=SITE/'research.json'
     prior=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
@@ -75,6 +86,11 @@ def run():
             rows=get(url)
             if not isinstance(rows,list): raise ValueError('Non-list response')
             parsed=parse(rows)
+            if key=='master_tpex' and len(parsed)<minimum:
+                print('TPEx master schema keys:', list(rows[0].keys()) if rows else [],flush=True)
+                rows=get_master_csv()
+                parsed=parse(rows)
+                url='https://mopsfin.twse.com.tw/opendata/t187ap03_O.csv'
             if len(parsed)<minimum or (rows and not parsed): raise ValueError('Insufficient validated rows: '+str(len(parsed)))
             records[key]=parsed; status[key]={'ok':True,'count':len(parsed),'fetched':now().isoformat(timespec='seconds'),'source':url}
         except Exception as e:
@@ -91,6 +107,7 @@ def selftest():
     assert r['2330']['period']=='2026-11' and r['2330']['yoy']==12.3
     assert not valuation([{'Code':'2330','Date':'20261208','PEratio':'12'}],'2026-12-07')
     assert valuation([{'Code':'2330','PEratio':'12'}],'2026-12-07')['2330']['date'] is None
+    assert announcements([{'公司代號':'2330','發言日期':'1151207','主旨 ':'Test'}])[0]['title']=='Test'
     print('Research metadata tests passed')
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--self-test',action='store_true');a=p.parse_args()
