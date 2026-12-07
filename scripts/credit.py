@@ -1,0 +1,114 @@
+"""V1.4: independently verified daily credit and institutional observations."""
+import json, re, urllib.parse, argparse
+from update import SITE, get, number, date_of, now, save_json
+from research import first, code
+TW='https://www.twse.com.tw/rwd/zh/'
+OT='https://www.tpex.org.tw/openapi/v1/'
+def norm(x): return re.sub(r'\s+','',str(x)).lower()
+def datecheck(value,date):
+    try: return date_of(value)==date
+    except (ValueError,TypeError): return False
+def snapshot_date(rows,date):
+    return bool(rows) and all(datecheck(first(r,'Date','日期'),date) for r in rows)
+def margin_record(mp,mt,sp,st,ml=None,note=None):
+    mp,mt,sp,st,ml=map(number,(mp,mt,sp,st,ml))
+    if any(v is None or v<0 or v!=int(v) for v in (mp,mt,sp,st)): return None
+    return {'margin_prev':int(mp),'margin':int(mt),'short_prev':int(sp),'short':int(st),'margin_change':int(mt-mp),'short_change':int(st-sp),'margin_pct':round((mt-mp)/mp*100,3) if mp else None,'short_pct':round((st-sp)/sp*100,3) if sp else None,'short_margin_pct':round(st/mt*100,3) if mt else None,'margin_limit_pct':round(mt/ml*100,3) if ml and ml>0 else None,'note':str(note or '').strip(),'unit':'lots'}
+def tw_margin(payload,date):
+    if payload.get('stat')!='OK' or not datecheck(payload.get('date'),date): raise ValueError('TWSE margin date mismatch')
+    out={}
+    for t in payload.get('tables',[]) or [payload]:
+        fields=[norm(x) for x in t.get('fields',[])]
+        # Dated official table has two groups of previous/current balance, margin then short.
+        if len(fields)<14 or not any('代號' in x for x in fields[:2]): continue
+        if not ('前日餘額' in fields[5] and '今日餘額' in fields[6] and '前日餘額' in fields[11] and '今日餘額' in fields[12]): continue
+        for row in t.get('data',[]):
+            if len(row)<14: continue
+            c=str(row[0]).strip()
+            if not re.fullmatch(r'[1-9][0-9]{3}',c): continue
+            m=margin_record(row[5],row[6],row[11],row[12],row[7],row[15] if len(row)>15 else '')
+            if m: out[c]=m
+    if len(out)<300: raise ValueError('TWSE margin validated rows '+str(len(out))+'; fields '+str([t.get('fields') for t in payload.get('tables',[])])[:400])
+    return out
+def ot_margin(rows,date,minimum=200):
+    if not snapshot_date(rows,date): raise ValueError('TPEx margin date mismatch')
+    out={}
+    for r in rows:
+        c=code(r)
+        if not re.fullmatch(r'[1-9][0-9]{3}',c): continue
+        m=margin_record(first(r,'MarginPurchaseBalancePreviousDay'),first(r,'MarginPurchaseBalance'),first(r,'ShortSaleBalancePreviousDay'),first(r,'ShortSaleBalance'),first(r,'MarginPurchaseLimit','MarginLimit'),first(r,'Note','Remark','備註'))
+        if m: out[c]=m
+    if len(out)<minimum: raise ValueError('TPEx margin insufficient validated rows '+str(len(out)))
+    return out
+def inst_record(f,t,d,total):
+    vals=list(map(number,(f,t,d,total)))
+    if any(v is None or v!=int(v) for v in vals): return None
+    f,t,d,total=map(int,vals)
+    if f+t+d!=total:return None
+    return {'foreign':f,'trust':t,'dealer':d,'total':total,'unit':'shares'}
+def tw_inst(payload,date,minimum=300):
+    if payload.get('stat')!='OK' or not datecheck(payload.get('date'),date): raise ValueError('TWSE institutional date mismatch')
+    fields=[norm(x) for x in payload.get('fields',[])]
+    def locate(test): return next(i for i,x in enumerate(fields) if test(x))
+    c=locate(lambda x:'證券代號' in x)
+    f=locate(lambda x:'外資及陸資' in x and '不含外資自營商' in x and '買賣超' in x)
+    t=locate(lambda x:'投信買賣超' in x)
+    d=locate(lambda x:'自營商買賣超股數' in x and '自行買賣' not in x and '避險' not in x and '外資' not in x)
+    total=locate(lambda x:'三大法人買賣超' in x)
+    out={}
+    for r in payload['data']:
+        if len(r)<=max(c,f,t,d,total) or not re.fullmatch(r'[1-9][0-9]{3}',str(r[c]).strip()): continue
+        x=inst_record(r[f],r[t],r[d],r[total])
+        if x:out[str(r[c]).strip()]=x
+    if len(out)<minimum:raise ValueError('TWSE institutional validated rows '+str(len(out)))
+    return out
+def ot_inst(rows,date,minimum=200):
+    if not snapshot_date(rows,date):raise ValueError('TPEx institutional date mismatch')
+    out={}
+    for r in rows:
+        c=code(r)
+        if not re.fullmatch(r'[1-9][0-9]{3}',c):continue
+        x=inst_record(first(r,'Foreign Investors include Mainland Area Investors (Foreign Dealers excluded)-Difference'),first(r,'SecuritiesInvestmentTrustCompanies-Difference'),first(r,'Dealers-Difference'),first(r,'TotalDifference'))
+        if x:out[c]=x
+    if len(out)<minimum:raise ValueError('TPEx institutional validated rows '+str(len(out)))
+    return out
+def run():
+    date=json.loads((SITE/'data.json').read_text(encoding='utf-8'))['date']
+    path=SITE/'credit.json'; prior=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    prior=prior if prior.get('date')==date else {}
+    q=urllib.parse.urlencode({'date':date.replace('-',''),'selectType':'ALL','response':'json'})
+    iq=urllib.parse.urlencode({'date':date.replace('-',''),'selectType':'ALLBUT0999','response':'json'})
+    sources=[('margin_twse',TW+'marginTrading/MI_MARGN?'+q,tw_margin),('margin_tpex',OT+'tpex_mainboard_margin_balance',ot_margin),('inst_twse',TW+'fund/T86?'+iq,tw_inst),('inst_tpex',OT+'tpex_3insti_daily_trading',ot_inst)]
+    records={};status={}
+    for key,url,fn in sources:
+        try:
+            records[key]=fn(get(url),date)
+            status[key]={'ok':True,'date':date,'count':len(records[key]),'source':url,'fetched':now().isoformat(timespec='seconds')}
+        except Exception as e:
+            records[key]=prior.get('records',{}).get(key,{})
+            status[key]={'ok':False,'date':date if records[key] else None,'count':len(records[key]),'source':url,'fetched':prior.get('status',{}).get(key,{}).get('fetched'),'error':str(e)[:500]}
+        print(key,status[key],flush=True)
+    # Daily snapshots only, retain up to 20 validated sessions per stock, without fake backfill.
+    history=prior.get('history',{}) if prior else {}
+    if path.exists():
+        old=json.loads(path.read_text(encoding='utf-8'));history=old.get('history',{})
+    for key in ('inst_twse','inst_tpex'):
+        for c,row in records[key].items():
+            k=key+':'+c; prev={v['date']:v for v in history.get(k,[])}
+            prev[date]={'date':date,'total':row['total'],'foreign':row['foreign'],'trust':row['trust']}
+            history[k]=[prev[d] for d in sorted(prev)[-20:]]
+    save_json(path,{'date':date,'updated':now().isoformat(timespec='seconds'),'records':records,'status':status,'history':history})
+def selftest():
+    assert margin_record(100,110,10,12)['margin_pct']==10
+    assert margin_record(0,2,0,1)['margin_pct'] is None
+    assert margin_record(-1,0,0,0) is None
+    assert inst_record(100,20,-10,110)['total']==110
+    assert inst_record(100,20,-10,120) is None
+    row={'Date':'1151207','SecuritiesCompanyCode':'2330','MarginPurchaseBalancePreviousDay':'100','MarginPurchaseBalance':'110','ShortSaleBalancePreviousDay':'5','ShortSaleBalance':'6'}
+    assert ot_margin([row],'2026-12-07',1)['2330']['short_change']==1
+    try: ot_margin([row],'2026-12-04',1);assert False
+    except ValueError:pass
+    print('Credit validation passed')
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('--self-test',action='store_true');a=p.parse_args()
+    selftest() if a.self_test else run()
