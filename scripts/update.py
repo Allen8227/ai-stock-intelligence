@@ -41,6 +41,30 @@ def parse(rows,market,minimum=300):
     if len(result)<minimum or len(dates)!=1: raise ValueError(f'{market}: invalid coverage/dates {len(result)} {dates}')
     return dates.pop(),result
 
+def parse_twse_dated(payload,date,minimum=300):
+    if payload.get('stat')!='OK' or date_of(payload.get('date',''))!=date:
+        raise ValueError('TWSE dated report unavailable or date mismatch')
+    mapping={'證券代號':'Code','證券名稱':'Name','開盤價':'OpeningPrice','最高價':'HighestPrice','最低價':'LowestPrice','收盤價':'ClosingPrice','成交股數':'TradeVolume','漲跌價差':'Change'}
+    rows=[]
+    for table in payload.get('tables',[]):
+        fields=table.get('fields',[])
+        if not set(mapping).issubset(fields): continue
+        for values in table.get('data',[]):
+            if len(values)<len(fields): continue
+            raw=dict(zip(fields,values))
+            row={v:raw[k] for k,v in mapping.items()}
+            row['Date']=date
+            sign=re.sub(r'<[^>]*>','',str(raw.get('漲跌(+/-)',''))).strip()
+            change=number(row['Change'])
+            row['Change']=(-abs(change) if sign in ('-','−') else abs(change)) if change is not None and sign in ('+','-','−','') else None
+            rows.append(row)
+        break
+    return parse(rows,'TWSE',minimum=minimum)
+
+def dated_twse(date):
+    url='https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?'+urllib.parse.urlencode({'response':'json','date':date.replace('-',''),'type':'ALLBUT0999'})
+    return parse_twse_dated(get(url),date)
+
 def institutions(date):
     url='https://www.twse.com.tw/rwd/zh/fund/T86?'+urllib.parse.urlencode({'response':'json','date':date.replace('-',''),'selectType':'ALLBUT0999'})
     payload=get(url)
@@ -127,6 +151,12 @@ def live():
     if STATE.exists():
         with gzip.open(STATE,'rt',encoding='utf-8') as f: s=json.load(f)
     d1,r1=parse(get(TW),'TWSE'); d2,r2=parse(get(OT),'TPEX')
+    if d1<d2:
+        try:
+            print(f'TWSE snapshot {d1} older than TPEX {d2}; checking dated official TWSE report')
+            d1,r1=dated_twse(d2)
+        except Exception as e:
+            raise RuntimeError(f'TWSE dated fallback unavailable for {d2}: {e}; no update committed') from e
     if d1!=d2: raise RuntimeError(f'Market dates differ {d1} / {d2}; no update committed')
     if d1>now().date().isoformat(): raise RuntimeError('Future date')
     if d1!=now().date().isoformat() and now().weekday()<5: print(f'NOTICE: market date {d1} differs from local date (holiday or delayed feed)')
