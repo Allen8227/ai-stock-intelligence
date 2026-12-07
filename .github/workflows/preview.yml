@@ -1,6 +1,9 @@
 name: Publish preview website
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/preview.yml']
 permissions:
   contents: read
   pages: write
@@ -9,16 +12,29 @@ concurrency:
   group: stock-intelligence-update
   cancel-in-progress: false
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.artifact.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - id: artifact
+        run: echo "name=github-pages-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+          name: ${{ steps.artifact.outputs.name }}
   publish:
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
+      - name: Allow uploaded artifact metadata to settle
+        run: sleep 15
       - uses: actions/deploy-pages@v4
         id: deployment
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact }}
