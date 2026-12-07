@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/daily.yml', 'scripts/research.py', 'scripts/credit.py']
+    paths: ['.github/workflows/daily.yml', 'scripts/research.py', 'scripts/credit.py', 'scripts/risk.py', 'scripts/recommendations.js', 'site/selection.js']
   schedule:
     - cron: '17 10,13 * * 1-5'
     - cron: '17 0 * * 2-6'
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     outputs:
       artifact: ${{ steps.artifact.outputs.name }}
     steps:
@@ -45,11 +45,20 @@ jobs:
         run: python scripts/credit.py --self-test
       - name: Collect dated margin and institutional flows
         run: python scripts/credit.py
+      - name: Validate market risk and recommendation models
+        run: |
+          python scripts/risk.py --self-test
+          node --check site/selection.js
+          node scripts/recommendations.js --self-test
+      - name: Check official attention and disposition lists
+        run: python scripts/risk.py
+      - name: Record daily recommendations and update outcomes
+        run: node scripts/recommendations.js
       - name: Save historical state and website data
         run: |
           git config user.name 'stock-intelligence-bot'
           git config user.email 'stock-intelligence-bot@users.noreply.github.com'
-          git add state.json.gz site/data.json site/research.json site/credit.json
+          git add state.json.gz site/data.json site/research.json site/credit.json site/risk.json site/recommendations.json
           if ! git diff --cached --quiet; then
             git commit -m 'Update daily stock research data'
             git pull --rebase origin main
