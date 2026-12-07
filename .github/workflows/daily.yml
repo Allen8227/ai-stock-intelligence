@@ -1,0 +1,48 @@
+name: Taiwan stock daily research
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 10,13 * * 1-5'
+    - cron: '17 0 * * 2-6'
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: stock-intelligence-update
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Offline tests
+        run: python -m unittest discover -s scripts -p 'test_*.py'
+      - name: Collect prices and update simulation
+        run: python scripts/update.py
+      - name: Save historical state and website data
+        run: |
+          git config user.name 'stock-intelligence-bot'
+          git config user.email 'stock-intelligence-bot@users.noreply.github.com'
+          git add state.json.gz site/data.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Update daily stock research data'
+            git push
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: update
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy website
+        id: deployment
+        uses: actions/deploy-pages@v4
