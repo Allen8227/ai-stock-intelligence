@@ -24,17 +24,20 @@ function run(){
  const file=path.join(site,'recommendations.json'),store=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{version:'1.5',days:[]};
  const now=new Date(),today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
  const b=data.stocks.find(r=>r.code==='0050')?.bars||[],calendar=b.map(x=>x[0]),byCode=new Map(data.stocks.map(r=>[r.code,r]));
- const selection=engine.build(data,research,credit,risk);
+ const models=engine.VOLUME_TIERS.map(minLots=>({minLots,selection:engine.build(data,research,credit,risk,minLots)}));
+ const selection=models[0].selection;
  const ready=data.mode==='live'&&data.date===today&&credit.date===data.date&&risk.date===data.date&&research.market_date===data.date&&['inst_twse','inst_tpex','margin_twse','margin_tpex'].every(k=>credit.status?.[k]?.ok)&&['master_twse','master_tpex','revenue_twse','revenue_tpex'].every(k=>research.status?.[k]?.ok);
- if(ready&&!store.days.some(x=>x.date===data.date)){
-  const pick=(x,rank,tier)=>({date:data.date,code:x.r.code,name:x.r.name,market:x.r.market,rank,tier,signal_close:x.r.close,score:x.total,quality:x.quality,sector:x.industry?.sector||null,sector_strong:x.sector?.strong??null,risk_verified:x.guard.verified,checks:x.checks.map(([name,passed])=>({name,passed})),performance:{}});
+ if(ready)for(const {minLots,selection} of models){
+  if(store.days.some(x=>x.date===data.date&&x.min_lots===minLots&&x.version==='1.5.1'))continue;
+  const pick=(x,rank,tier)=>({date:data.date,code:x.r.code,name:x.r.name,market:x.r.market,rank,tier,min_lots:minLots,volume_shares:x.r.volume,signal_close:x.r.close,score:x.total,quality:x.quality,sector:x.industry?.sector||null,sector_strong:x.sector?.strong??null,risk_verified:x.guard.verified,checks:x.checks.map(([name,passed])=>({name,passed})),performance:{}});
   const strict=selection.strict.slice(0,5).map((x,i)=>pick(x,i+1,'strict'));
   const watch=selection.watch.filter(x=>!x.strict).slice(0,5).map((x,i)=>pick(x,i+1,'watch'));
-  store.days.push({date:data.date,created:now.toISOString(),version:'1.5',strict_count:selection.strict.length,watch_count:selection.watch.filter(x=>!x.strict).length,entries:[...strict,...watch]});
+  store.days.push({date:data.date,created:now.toISOString(),version:'1.5.1',min_lots:minLots,strict_count:selection.strict.length,watch_count:selection.watch.filter(x=>!x.strict).length,entries:[...strict,...watch]});
  }
  for(const d of store.days)for(const entry of d.entries){if(!calendar.includes(entry.date))continue;entry.performance=performance(entry,calendar,byCode.get(entry.code)?.bars||[],b)}
- store.days=store.days.sort((a,b)=>a.date.localeCompare(b.date)).slice(-120);
- store.latest={date:data.date,updated:now.toISOString(),ready,strict:selection.strict.length,watch:selection.watch.length,excluded:selection.excluded,reason:ready?'Same-day required sources validated; immutable first daily record.':'Not recorded: required sources incomplete or not same local trading date.'};
+ const keepDates=new Set([...new Set(store.days.map(x=>x.date))].sort().slice(-120));
+ store.days=store.days.filter(x=>keepDates.has(x.date)).sort((a,b)=>a.date.localeCompare(b.date)||(a.min_lots??0)-(b.min_lots??0));store.version='1.5.1';
+ store.latest={date:data.date,updated:now.toISOString(),ready,strict:selection.strict.length,watch:selection.watch.length,excluded:selection.excluded,tiers:models.map(({minLots,selection})=>({min_lots:minLots,strict:selection.strict.length,watch:selection.watch.length})),reason:ready?'Same-day core sources validated; strict additionally requires risk checks; immutable first daily record per volume tier.':'Not recorded: required sources incomplete or not same local trading date.'};
  fs.writeFileSync(file+'.tmp',JSON.stringify(store));fs.renameSync(file+'.tmp',file);
  console.log('Recommendation archive',store.latest,'days',store.days.length);
 }
@@ -44,6 +47,7 @@ function selftest(){
  const x=performance({date:c[0]},c,b,b);assert.equal(x[1].return_pct,4.55);assert.equal(x[3].return_pct,10);assert.equal(x[5].state,'pending');assert.equal(x[3].excess_pct,0);
  assert.equal(performance({date:c[0]},c,b.filter(z=>z[0]!==c[1]),b)[1].state,'missing');
  const d={mode:'live',date:c[0],stocks:[]};assert.equal(engine.build(d,null,null,null).strict.length,0);
+ assert.equal(engine.normalizeLots(999),1000);assert.equal(engine.normalizeLots('5000'),5000);assert.equal(engine.normalizeLots(10000),10000);
  console.log('Recommendation archive checks passed');
 }
 if(process.argv.includes('--self-test'))selftest();else run();
