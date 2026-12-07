@@ -40,3 +40,11 @@ python -m http.server 8000 --directory site
 - 歷史回補：上市 MI_INDEX 與上櫃 afterTrading/otc?type=EW，每次最多35個有效市場交易日；驗證來源日期、筆數、OHLC，去重後保留120個交易日。歷史上櫃成交量可能與每日快照口徑不同，價格未還原權息。遇資料不一致不以假資料填補。
 - 同日重新更新只重算指標與圖表，保留四組帳戶現金、持股、交易紀錄與已發出委託；新訊號自後續新交易日起依既有規則進入模擬。
 - 網頁提供30／60／120日K線與成交量、台股紅漲綠跌、回補進度、60秒自動刷新（前景頁籤）。正式更新仍依 GitHub Actions 排程，不代表即時行情。
+
+
+## V1.6 (2026-12-07)
+
+- Shared browser/recorder engine: verified same-day risk flags are mandatory for formal picks; otherwise qualifying names are shown separately as pending review. Known attention/disposal flags are excluded. Target 5–10, at most 10, no forced fills, at most two reserved low-volatility names and three per sector. Same-score risk penalty for volatility and extension; score is not probability. All volume floors remain in shares internally (1 lot = 1,000 shares).
+- Existing V1.5.x snapshots remain intact; archive version filter and filtered CSV identify model version. V1.6 snapshots wait until both markets' core and risk sources are confirmed. No retrospective picks.
+- Optional browser-local workspace account: salted PBKDF2-SHA256 verifier; watchlist and volume setting separate by local profile. Public GitHub Pages remains public, no server authentication, admin roles, recovery, or cross-device sync. Do not reuse sensitive passwords.
+- `node scripts/test_selection_v16.js` runs five deterministic fixture suites; the original five audit suites remain in `scripts/audit.js`. Deployment/data refresh status is reported by GitHub Actions.

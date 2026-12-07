@@ -1,5 +1,6 @@
 /* V1.5.1 regression audit: five independent suites. */
 'use strict';
+require('./test_selection_v16.js');
 const fs=require('fs'),path=require('path'),assert=require('node:assert/strict');
 const dir=path.join(__dirname,'../site'), read=n=>JSON.parse(fs.readFileSync(path.join(dir,n),'utf8'));
 const engine=require('../site/selection.js'),data=read('data.json'),research=read('research.json'),credit=read('credit.json'),risk=read('risk.json'),archive=read('recommendations.json');
@@ -20,7 +21,7 @@ suite('credit identities and same-date sources',()=>{
 });
 suite('selection floor and risk exclusion',()=>{
  const sets=engine.VOLUME_TIERS.map(t=>engine.build(data,research,credit,risk,t));
- for(let i=0;i<sets.length;i++){const x=sets[i],t=engine.VOLUME_TIERS[i];assert.equal(x.minLots,t);assert(x.watch.every(y=>y.r.volume>=t*1000&&!y.guard.blocked));assert(x.strict.every(y=>y.guard.verified&&y.pass===6&&y.r.volume>=t*1000));if(i)assert(x.watch.every(y=>sets[i-1].watch.some(z=>z.r.code===y.r.code)))}
+ for(let i=0;i<sets.length;i++){const x=sets[i],t=engine.VOLUME_TIERS[i];assert.equal(x.minLots,t);assert(x.watch.every(y=>y.r.volume>=t*1000&&!y.guard.blocked&&y.guard.verified));assert(x.pending.every(y=>!y.guard.blocked&&!y.guard.verified&&y.r.volume>=t*1000));assert(x.picks.length<=10);assert.equal(new Set(x.picks.map(y=>y.r.code)).size,x.picks.length);assert(x.strict.every(y=>y.guard.verified&&y.pass===6&&y.r.volume>=t*1000));if(i)assert(x.watch.every(y=>sets[i-1].watch.some(z=>z.r.code===y.r.code)))}
  assert.equal(engine.normalizeLots(999),1000);
  // Synthetic boundaries test strict minimum without depending on current market picks.
  const base=data.stocks.find(r=>r.code==='0050'),dates=base.bars.slice(-30).map(b=>b[0]);assert(dates.length>=25);
@@ -47,7 +48,7 @@ suite('dashboard syntax, IDs and interactions (DOM harness, not visual browser)'
  api.detail(data.stocks.find(r=>r.bars?.length>=30).code);
 });
 suite('archive immutability format, tier floors and schedule',()=>{
- const keys=new Set();for(const day of archive.days){const k=day.date+'|'+(day.min_lots??'legacy')+'|'+day.version;assert(!keys.has(k));keys.add(k);for(const e of day.entries){if(day.min_lots){assert(engine.VOLUME_TIERS.includes(day.min_lots));assert.equal(e.min_lots,day.min_lots);assert(e.volume_shares>=day.min_lots*1000)}for(const [n,p] of Object.entries(e.performance||{}))if(p.state==='observed'){assert([1,3,5,20].includes(Number(n)));assert(p.start>day.date&&p.end>=p.start);assert(Math.abs((p.exit_close/p.entry_open-1)*100-p.return_pct)<.011)}}}
+ const keys=new Set();for(const day of archive.days){const k=day.date+'|'+(day.min_lots??'legacy')+'|'+day.version;assert(!keys.has(k));keys.add(k);for(const e of day.entries){if(day.version==='1.6')assert(e.risk_verified===true);if(day.min_lots){assert(engine.VOLUME_TIERS.includes(day.min_lots));assert.equal(e.min_lots,day.min_lots);assert(e.volume_shares>=day.min_lots*1000)}for(const [n,p] of Object.entries(e.performance||{}))if(p.state==='observed'){assert([1,3,5,20].includes(Number(n)));assert(p.start>day.date&&p.end>=p.start);assert(Math.abs((p.exit_close/p.entry_open-1)*100-p.return_pct)<.011)}}}
  const y=fs.readFileSync(path.join(__dirname,'../.github/workflows/daily.yml'),'utf8');assert(y.includes("17 10,13 * * 1-5")&&y.includes("17 0 * * 2-6"));assert(y.includes('node scripts/recommendations.js'));assert(y.includes('git pull --rebase origin main'));
 });
 console.log('Audit five suites passed; source gaps remain separately reported in risk/credit status.');

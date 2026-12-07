@@ -1,16 +1,17 @@
-/* V1.5: shared pure selection engine, browser and scheduled recorder. */
+/* V1.6: shared selection engine for browser and immutable daily recorder. */
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.StockSelection=api})(typeof globalThis!=='undefined'?globalThis:this,function(){
 'use strict';
 const fmt=(v,d=0)=>v==null?'—':Number(v).toLocaleString('zh-TW',{minimumFractionDigits:d,maximumFractionDigits:d});
 const pct=v=>v==null?'—':(v>0?'+':'')+fmt(v,2)+'%';
+const VERSION='1.6';
 const VOLUME_TIERS=[1000,5000,10000];
 const normalizeLots=n=>VOLUME_TIERS.includes(Number(n))?Number(n):1000;
 function build(data,research,credit,risk,minLots=1000){
 minLots=normalizeLots(minLots);const minShares=minLots*1000;
 const marketDates=(data.stocks.find(r=>r.code==='0050')?.bars||[]).map(b=>b[0]);
 const meta=(r,p)=>research?.records?.[p+'_'+(r.market==='TWSE'?'twse':'tpex')]?.[r.code]||null;
-function creditRow(r,p){const k=p+'_'+(r.market==='TWSE'?'twse':'tpex');return credit?.date===data.date&&credit.status?.[k]?.date===data.date?credit.records?.[k]?.[r.code]||null:null}
-function riskFor(r){const keys=['notice','disposal'].map(x=>x+'_'+(r.market==='TWSE'?'twse':'tpex'));const current=risk?.date===data.date;const labels=current?keys.map(k=>risk.records?.[k]?.[r.code]?.type).filter(Boolean):[];return {blocked:labels.length>0,labels,verified:!!current&&keys.every(k=>risk.status?.[k]?.ok&&risk.status?.[k]?.date_confirmed)}}
+function creditRow(r,p){const k=p+'_'+(r.market==='TWSE'?'twse':'tpex');return credit?.date===data.date&&credit.status?.[k]?.ok===true&&credit.status?.[k]?.date===data.date?credit.records?.[k]?.[r.code]||null:null}
+function riskFor(r){const keys=['notice','disposal'].map(x=>x+'_'+(r.market==='TWSE'?'twse':'tpex'));const current=risk?.date===data.date;const labels=current?keys.map(k=>risk.records?.[k]?.[r.code]?.type).filter(Boolean):[];return {blocked:labels.length>0,labels,verified:!!current&&keys.every(k=>risk.status?.[k]?.ok===true&&risk.status?.[k]?.date_confirmed===true)}}
 function ret5(r){const end=marketDates.at(-1),begin=marketDates.at(-6);if(!begin||end!==data.date)return null;const b=r.bars||[];const a=b.find(x=>x[0]===begin),z=b.find(x=>x[0]===end);return a&&z&&a[4]>0?(z[4]/a[4]-1)*100:null}
 const benchmark=ret5(data.stocks.find(r=>r.code==='0050')||{});const sectorMap=new Map();
 for(const r of data.stocks){const m=meta(r,'master'),ret=ret5(r);if(!m?.sector||!Number.isFinite(ret)||!Number.isFinite(r.ma20))continue;const g=sectorMap.get(m.sector)||{name:m.sector,count:0,return5:0,above:0,up:0};g.count++;g.return5+=ret;g.above+=Number(r.close>r.ma20);g.up+=Number(ret>0);sectorMap.set(m.sector,g)}
@@ -43,22 +44,32 @@ function assess(r){
  ];
  const pass=checks.filter(x=>x[1]===true).length,unknown=checks.filter(x=>x[1]===null).length,failed=checks.filter(x=>x[1]===false).length;
  const total=checks.reduce((a,x)=>a+(x[1]===true?x[3]:0),0);
- const strict=pass===checks.length&&(!marketWeak||r.score>=85)&&guard.verified&&!guard.blocked;
+ const rawStrict=pass===checks.length&&(!marketWeak||r.score>=85)&&guard.verified&&!guard.blocked;
  const risks=[];if(guard.blocked)risks.push(guard.labels.join('、'));else if(!guard.verified)risks.push('注意／處置名單日期或完整性待確認，不列嚴選');if(sector&&!sector.strong)risks.push('產業未同步轉強');if(!sector)risks.push('產業動能資料不足');if(marketWeak)risks.push('大盤跌多漲少，嚴選技術≥85');if(five===null)risks.push('法人連續5日尚未累積');if(tr.midAligned===null)risks.push('MA60資料不足');if(!Number.isFinite(v?.pe))risks.push('估值缺值');if(Number.isFinite(rev?.mom)&&rev.mom<0)risks.push('營收月減 '+pct(rev.mom));if(m?.short_change>0)risks.push('融券增加 '+fmt(m.short_change)+'張（需結合價格解讀）');if(r.close<r.open)risks.push('收盤低於開盤');if(!risks.length)risks.push('留意次日量價與趨勢反轉');
  const prices=(r.bars||[]).slice(-21).map(b=>b[4]);const returns=prices.slice(1).map((p,i)=>(p/prices[i]-1)*100);const vol20=returns.length===20&&returns.every(Number.isFinite)?Math.sqrt(returns.reduce((a,v)=>a+v*v,0)/20):null;
- const researchEligible=!guard.blocked&&checks[2][1]===true&&checks[4][1]===true&&checks[5][1]===true&&inst?.total>0&&(inst.foreign>0||inst.trust>0)&&(five===null||five.total>0)&&tr.history>=25&&r.close>=tr.ma20&&tr.ma20>tr.prior&&tr.midAligned!==false&&tr.extension<=12&&r.pct>=-3&&r.pct<=5&&r.rsi>=45&&r.rsi<=75&&vol20!==null&&vol20<=6.5;
+ const baseEligible=r.date===data.date&&research?.market_date===data.date&&tr.history>=25&&r.bars?.at(-1)?.[0]===data.date&&r.bars?.at(-1)?.[4]===r.close&&!guard.blocked&&checks[2][1]===true&&checks[4][1]===true&&checks[5][1]===true&&inst?.total>0&&(inst.foreign>0||inst.trust>0)&&(five===null||five.total>0)&&tr.history>=25&&r.close>=tr.ma20&&tr.ma20>tr.prior&&tr.midAligned!==false&&tr.extension<=12&&r.pct>=-3&&r.pct<=5&&r.rsi>=45&&r.rsi<=75&&vol20!==null&&vol20<=6.5;
+ const researchEligible=baseEligible&&guard.verified;
+ const pendingEligible=baseEligible&&!guard.verified;
+ const strict=rawStrict&&researchEligible;
  const stable=researchEligible&&tr.ma5>=tr.ma20&&r.close>=tr.ma10&&vol20<=2.8&&Math.abs(r.pct)<=3&&five?.total>0&&m.margin_pct!==null&&m.margin_pct<=5;
- if(researchEligible&&!strict)risks.push('研究候選，未通過全部嚴選條件');if(vol20!==null&&vol20>4)risks.push('近20日價格波動偏高');
- const quality=(r.score??0)+Math.min(10,Math.max(0,ratio??0))+Math.min(10,Math.max(0,(rev?.yoy??0)/10))+(five?.positive??0)+(sector?.strong?8:0)+(ten?.total>0?3:0)+(twenty?.total>0?3:0);
- return {r,tr,inst,m,rev,industry,v,five,ten,twenty,ratio,checks,pass,unknown,failed,total,strict,risks,quality,sector,guard,vol20,researchEligible,stable:!!stable};
+ if(pendingEligible)risks.push('待查核觀察，不列正式推薦或績效封存');if(researchEligible&&!strict)risks.push('研究候選，未通過全部嚴選條件');if(vol20!==null&&vol20>4)risks.push('近20日價格波動偏高');
+ const quality=(r.score??0)-Math.max(0,(vol20??6)-2)*2-Math.max(0,(tr.extension??15)-8)+Math.min(10,Math.max(0,ratio??0))+Math.min(10,Math.max(0,(rev?.yoy??0)/10))+(five?.positive??0)+(sector?.strong?8:0)+(ten?.total>0?3:0)+(twenty?.total>0?3:0);
+ const reasons=checks.filter(x=>x[1]===true).map(x=>x[0]);
+ if(sector?.strong)reasons.push('產業同步轉強');if(five?.total>0)reasons.push('近5日法人淨買超');
+ return {r,tr,inst,m,rev,industry,v,five,ten,twenty,ratio,checks,pass,unknown,failed,total,strict,risks,quality,sector,guard,vol20,researchEligible,pendingEligible,stable:!!stable,reasons};
 }
 
-const all=data.mode==='live'?data.stocks.filter(r=>/^[1-9][0-9]{3}$/.test(r.code)&&r.score!=null&&r.volume>=minShares).map(assess):[];
+const seen=new Set();const all=data.mode==='live'?data.stocks.filter(r=>/^[1-9][0-9]{3}$/.test(r.code)&&Number.isFinite(r.score)&&Number.isFinite(r.volume)&&r.volume>=minShares&&r.date===data.date&&!seen.has(r.code)&&seen.add(r.code)).map(assess):[];
 const sort=(a,b)=>Number(b.strict)-Number(a.strict)||b.total-a.total||b.quality-a.quality||b.r.close*b.r.volume-a.r.close*a.r.volume||a.r.code.localeCompare(b.r.code);
 const strict=all.filter(x=>x.strict).sort(sort);
 const watch=all.filter(x=>x.researchEligible).sort(sort);
-const reserve=watch.filter(x=>x.stable).sort((a,b)=>a.vol20-b.vol20||b.quality-a.quality||a.r.code.localeCompare(b.r.code)).slice(0,2);const reserved=new Set(reserve.map(x=>x.r.code));const picks=[...reserve.map(x=>({...x,category:'stable'})),...watch.filter(x=>!reserved.has(x.r.code)).map(x=>({...x,category:x.strict?'strict':x.stable?'balanced':'turnaround'}))].slice(0,10);
-return {assess,strict,watch,picks,minLots,sectors:[...sectorMap.values()].sort((a,b)=>Number(b.strong)-Number(a.strong)||(b.relative??-Infinity)-(a.relative??-Infinity)),benchmark,marketWeak:marketIsWeak(),excluded:all.filter(x=>x.guard.blocked).length};
+const pending=all.filter(x=>x.pendingEligible).sort(sort);
+const reserve=watch.filter(x=>x.stable).sort((a,b)=>a.vol20-b.vol20||b.quality-a.quality||a.r.code.localeCompare(b.r.code)).slice(0,2);
+const picks=reserve.map(x=>({...x,category:'stable'})),reserved=new Set(picks.map(x=>x.r.code)),sectorCounts=new Map();
+const sectorKey=x=>x.industry?.sector||'未分類';for(const x of picks)sectorCounts.set(sectorKey(x),(sectorCounts.get(sectorKey(x))||0)+1);
+for(const x of watch){if(picks.length>=10)break;if(reserved.has(x.r.code)||(sectorCounts.get(sectorKey(x))||0)>=3)continue;picks.push({...x,category:x.strict?'strict':x.stable?'balanced':'turnaround'});reserved.add(x.r.code);sectorCounts.set(sectorKey(x),(sectorCounts.get(sectorKey(x))||0)+1)}
+const diagnostics={scanned:all.length,verified:all.filter(x=>x.guard.verified&&!x.guard.blocked).length,pending:pending.length,eligible:watch.length,stable:picks.filter(x=>x.category==='stable').length,concentrationSkipped:watch.length-picks.length};
+return {assess,strict,watch,pending,picks,diagnostics,minLots,sectors:[...sectorMap.values()].sort((a,b)=>Number(b.strong)-Number(a.strong)||(b.relative??-Infinity)-(a.relative??-Infinity)),benchmark,marketWeak:marketIsWeak(),excluded:all.filter(x=>x.guard.blocked).length};
 }
-return {build,normalizeLots,VOLUME_TIERS};
+return {build,normalizeLots,VOLUME_TIERS,VERSION};
 });
