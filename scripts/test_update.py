@@ -8,6 +8,12 @@ class ResearchTests(unittest.TestCase):
         for row,market in [(tw,'TWSE'),(ot,'TPEX')]:
             d,r=parse([row],market,minimum=1);self.assertEqual(d,'2026-12-04'); self.assertEqual(next(iter(r.values()))['pct'],5)
         with self.assertRaises(ValueError):parse([tw],'TWSE')
+    def test_dated_twse(self):
+        fields=['證券代號','證券名稱','成交股數','開盤價','最高價','最低價','收盤價','漲跌(+/-)','漲跌價差']
+        payload={'stat':'OK','date':'20261207','tables':[{'fields':fields,'data':[['2330','Test','1,000','100','110','90','95','<p>-</p>','5']]}]}
+        d,r=parse_twse_dated(payload,'2026-12-07',minimum=1)
+        self.assertEqual(d,'2026-12-07'); self.assertEqual(r['2330']['pct'],-5)
+        with self.assertRaises(ValueError):parse_twse_dated(payload,'2026-12-04',minimum=1)
     def test_warmup(self):
         self.assertIsNone(indicators([{'close':100,'volume':1,'high':101}]*20)['score'])
     def test_no_lookahead_and_cost(self):
