@@ -1,0 +1,49 @@
+/* Record actual daily V1.5 recommendations and subsequent price performance.
+   Immutable first snapshot per trading day. Never retroactively generate picks. */
+'use strict';
+const fs=require('fs'),path=require('path'),assert=require('assert');
+const site=path.join(__dirname,'../site'),engine=require('../site/selection.js');
+const read=n=>JSON.parse(fs.readFileSync(path.join(site,n),'utf8'));
+const horizons=[1,3,5,20];
+function performance(entry,calendar,bars,benchmark){
+ const days=calendar.filter(d=>d>entry.date),lookup=new Map(bars.map(x=>[x[0],x])),baseMap=new Map(benchmark.map(x=>[x[0],x]));
+ const start=days[0],first=lookup.get(start),base=baseMap.get(start);
+ const result={...(entry.performance||{})};
+ for(const n of horizons){
+  if(result[n]?.state==='observed')continue;
+  if(days.length<n){if(!result[n])result[n]={state:'pending'};continue}
+  const end=days[n-1],last=lookup.get(end),b=baseMap.get(end);
+  if(!first||!last||first[1]<=0){result[n]={state:'missing',end};continue}
+  const ret=(last[4]/first[1]-1)*100,bench=base&&b&&base[1]>0?(b[4]/base[1]-1)*100:null;
+  result[n]={state:'observed',start,end,entry_open:first[1],exit_close:last[4],return_pct:Math.round(ret*100)/100,benchmark_pct:bench==null?null:Math.round(bench*100)/100,excess_pct:bench==null?null:Math.round((ret-bench)*100)/100};
+ }
+ return result
+}
+function run(){
+ const data=read('data.json'),research=read('research.json'),credit=read('credit.json'),risk=read('risk.json');
+ const file=path.join(site,'recommendations.json'),store=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{version:'1.5',days:[]};
+ const now=new Date(),today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
+ const b=data.stocks.find(r=>r.code==='0050')?.bars||[],calendar=b.map(x=>x[0]),byCode=new Map(data.stocks.map(r=>[r.code,r]));
+ const selection=engine.build(data,research,credit,risk);
+ const ready=data.mode==='live'&&data.date===today&&credit.date===data.date&&risk.date===data.date&&research.market_date===data.date&&['inst_twse','inst_tpex','margin_twse','margin_tpex'].every(k=>credit.status?.[k]?.ok)&&['master_twse','master_tpex','revenue_twse','revenue_tpex'].every(k=>research.status?.[k]?.ok);
+ if(ready&&!store.days.some(x=>x.date===data.date)){
+  const pick=(x,rank,tier)=>({date:data.date,code:x.r.code,name:x.r.name,market:x.r.market,rank,tier,signal_close:x.r.close,score:x.total,quality:x.quality,sector:x.industry?.sector||null,sector_strong:x.sector?.strong??null,risk_verified:x.guard.verified,checks:x.checks.map(([name,passed])=>({name,passed})),performance:{}});
+  const strict=selection.strict.slice(0,5).map((x,i)=>pick(x,i+1,'strict'));
+  const watch=selection.watch.filter(x=>!x.strict).slice(0,5).map((x,i)=>pick(x,i+1,'watch'));
+  store.days.push({date:data.date,created:now.toISOString(),version:'1.5',strict_count:selection.strict.length,watch_count:selection.watch.filter(x=>!x.strict).length,entries:[...strict,...watch]});
+ }
+ for(const d of store.days)for(const entry of d.entries){if(!calendar.includes(entry.date))continue;entry.performance=performance(entry,calendar,byCode.get(entry.code)?.bars||[],b)}
+ store.days=store.days.sort((a,b)=>a.date.localeCompare(b.date)).slice(-120);
+ store.latest={date:data.date,updated:now.toISOString(),ready,strict:selection.strict.length,watch:selection.watch.length,excluded:selection.excluded,reason:ready?'Same-day required sources validated; immutable first daily record.':'Not recorded: required sources incomplete or not same local trading date.'};
+ fs.writeFileSync(file+'.tmp',JSON.stringify(store));fs.renameSync(file+'.tmp',file);
+ console.log('Recommendation archive',store.latest,'days',store.days.length);
+}
+function selftest(){
+ const c=['2026-12-07','2026-12-08','2026-12-09','2026-12-10'];
+ const b=[[c[0],90,100,85,100,1],[c[1],110,120,105,115,1],[c[2],115,120,110,118,1],[c[3],119,125,115,121,1]];
+ const x=performance({date:c[0]},c,b,b);assert.equal(x[1].return_pct,4.55);assert.equal(x[3].return_pct,10);assert.equal(x[5].state,'pending');assert.equal(x[3].excess_pct,0);
+ assert.equal(performance({date:c[0]},c,b.filter(z=>z[0]!==c[1]),b)[1].state,'missing');
+ const d={mode:'live',date:c[0],stocks:[]};assert.equal(engine.build(d,null,null,null).strict.length,0);
+ console.log('Recommendation archive checks passed');
+}
+if(process.argv.includes('--self-test'))selftest();else run();
