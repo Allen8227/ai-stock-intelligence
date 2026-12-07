@@ -1,0 +1,37 @@
+# AI STOCK INTELLIGENCE V1.1 | 台股智慧投資研究平台
+
+## 1. 立即預覽（不必安裝）
+解壓縮後雙擊 `site/index.html`。可搜尋、篩選、自選、個股健診、切換四個模擬帳戶、查看交易紀錄與匯出 CSV。展示資料為固定亂數生成的合成價格、法人和交易紀錄，不代表真實歷史或未來績效。網頁沒有券商下單功能。
+
+V1.1：淺色金融儀表板、低飽和藍綠配色、白色卡片及更清晰的圖表。策略與行情更新邏輯沿用 V1.0。
+
+## 2. 部署 GitHub Pages 免費方案（一般公開網站）
+1. 登入 https://github.com ，建立一個新 **Public** repository，例如 `ai-stock-intelligence`。不要放入私人持股、成本、個資或 API 金鑰。公開網站和 repo 內所有檔案對外可見。
+2. 把本 ZIP 解壓後的內容（包含隱藏的 `.github` 目錄、`scripts`、`site`、`README.md`）放在 repository **根目錄**。可使用 GitHub Desktop（顯示隱藏資料夾）或 git 上傳；若網頁上傳漏掉 `.github`，請建立 `.github/workflows/daily.yml`、`.github/workflows/preview.yml` 並貼入檔案內容。確認 workflow 位於預設分支。
+3. Repository → Settings → Pages → Build and deployment → Source → GitHub Actions。Settings → Actions → General 確認允許官方 actions、workflow 有寫入 contents 的權限，預設分支允許機器人提交。組織政策可能限制權限。
+4. Actions → Publish preview website → Run workflow，成功後在 Settings → Pages 查看網址。可用手機開啟。
+5. Actions → Taiwan stock daily research → Run workflow。成功後會生成 `site/data.json` 和 `state.json.gz`、提交回 repo 並重新部署 Pages。若兩市場日期不同、API 不通或格式不符，更新失敗，不覆蓋先前正式資料；請查看 Actions log 並於稍後重跑。第一次成功前網站明確顯示展示模式。
+6. 排程 UTC 10:17、13:17 平日（台灣 18:17、21:17），UTC 00:17 週二至六（台灣 08:17）補抓。GitHub 排程可能延遲、取消或長期無活動停用；遇假日重複日期直接跳過。OpenAPI 可能延遲一天或拒絕雲端 IP，不保證每日成功。應定期檢查 Actions 頁面；如有漏日，需先補足歷史再評估績效。
+
+若先前已部署 V1.0，僅需替換 `site/index.html` 並重新執行 Publish preview website，請保留 `state.json.gz` 及 `site/data.json`，不必重建 repository。
+
+## 3. 本機正式更新（備用）
+安裝 Python 3.11+；Windows 若出現時區資料錯誤，執行 `python -m pip install tzdata`。在根目錄開啟終端機：
+```
+python -m unittest discover -s scripts -p "test_*.py"
+python scripts/update.py
+python -m http.server 8000 --directory site
+```
+瀏覽 http://localhost:8000 。若需要每天自動更新，可以使用 Windows 工作排程器或其他主機 cron，但電腦需開機且網路可用。請勿刪除 `state.json.gz`，否則正式歷史與帳戶歸零。重跑同日不會重複交易。正式歷史與展示完全分離。
+
+## 4. 資料及策略
+- 上市：https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL
+- 上櫃：https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes
+- 上市法人：https://www.twse.com.tw/rwd/zh/fund/T86 （以行情交易日查詢；缺資料不開新法人買單）
+- 官方規格：https://openapi.twse.com.tw/ 及 https://www.tpex.org.tw/openapi/
+- 掃描有有效成交的四位數股票候選及0050；未核對股票主檔，非完整全市場商品。法人 C 僅上市；0050 只作 D 策略基準。至少21筆有效行情才能計算 A/B 評分（MACD 線至少26筆）。保留最近80筆個股行情及帳戶完整交易紀錄；網站顯示最近200筆交易、250筆資產曲線。首次正式部署沒有多年歷史回補。
+- A 綜合價量：85分以上，B 前20日高點突破且量比≥1.2，C 上市三大法人淨買超/成交量≥10%，D 持有0050。普通股候選至少10萬成交股數。A/B/C每組100萬、最多10檔，持股收盤跌7%或漲20%排入下一日交易。D 不停損停利。
+- 收盤決策，下一次收集到的交易日開盤價作估算成交，收取0.1%單邊滑價、0.1425%手續費最低20元，賣出普通股稅0.3%、0050稅0.1%；不模擬零股實際成交、流動性不足、價格限制、除權息、現金股利或下市處置。缺開盤取消單。漏日可能使執行日期延後；基準未包含股息。績效只是模擬研究，不代表真實可成交價格。股價評分是明確規則，不是訓練過的AI模型。
+
+## 5. 尚未實現
+上櫃法人、融資融券、營收財報、新聞分析、歷史回補與完整回測、私人帳號登入及推播通知尚未串接。網站本身沒有持續後台程序；必須由外部主機排程。此交付包已離線測試；因製作環境不通外部 API，未實際驗證正式交易所連線及 GitHub 部署。投資有風險，請勿據此直接下單。
