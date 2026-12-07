@@ -3,13 +3,13 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/preview.yml']
+    paths: ['.github/workflows/preview.yml', 'site/index.html']
 permissions:
   contents: read
   pages: write
   id-token: write
 concurrency:
-  group: stock-intelligence-update
+  group: stock-intelligence-preview
   cancel-in-progress: false
 jobs:
   build:
@@ -18,6 +18,8 @@ jobs:
       artifact: ${{ steps.artifact.outputs.name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/configure-pages@v5
       - id: artifact
         run: echo "name=github-pages-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
