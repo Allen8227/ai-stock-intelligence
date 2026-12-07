@@ -105,8 +105,62 @@ def ot_inst(rows,date,minimum=200):
         if x:out[c]=x
     if len(out)<minimum:raise ValueError('TPEx institutional validated rows '+str(len(out)))
     return out
+
+def dated_ot_inst(payload,date,minimum=200):
+    from update import confirmed_tpex_date
+    if str(payload.get('stat','')).lower()!='ok':raise ValueError('TPEx dated institutional status not OK')
+    for table in payload.get('tables',[]):
+        if not confirmed_tpex_date(payload,table,date):continue
+        fields=[norm(x) for x in table.get('fields',[])]
+        def locate(fn):
+            a=[i for i,x in enumerate(fields) if fn(x)]
+            return a[0] if len(a)==1 else None
+        c=locate(lambda x:'代號' in x)
+        f=locate(lambda x:('外資' in x or '外陸資' in x) and ('不含' in x or '除外' in x) and ('買賣超' in x or '淨買' in x))
+        t=locate(lambda x:'投信' in x and ('買賣超' in x or '淨買' in x))
+        d=locate(lambda x:'自營商' in x and '外資' not in x and '外陸資' not in x and '自行' not in x and '避險' not in x and ('買賣超' in x or '淨買' in x))
+        total=locate(lambda x:('三大法人' in x or '合計' in x) and '自營商' not in x and ('買賣超' in x or '淨買' in x))
+        if None in (c,f,t,d,total):continue
+        out={}
+        for row in table.get('data',[]):
+            if len(row)<=max(c,f,t,d,total):continue
+            k=str(row[c]).strip()
+            if not re.fullmatch(r'[1-9][0-9]{3}',k):continue
+            record=inst_record(row[f],row[t],row[d],row[total])
+            if record:out[k]=record
+        if len(out)>=minimum:return out
+    raise ValueError('TPEx historical institutional columns not validated: '+str([t.get('fields') for t in payload.get('tables',[])])[:400])
+def historical_institution(prices,history,days):
+    import time
+    sessions=sorted({b[0] for r in prices['stocks'] if r['code']=='0050' for b in r.get('bars',[])})[-20:]
+    anchor=prices['date'];report={}
+    for key in ('inst_twse','inst_tpex'):
+        done=set(days.get(key,[]));errors=[];fetched=0
+        for date in reversed(sessions):
+            if date==anchor or date in done:continue
+            if fetched>=4 or len(errors)>=2:break
+            try:
+                if key=='inst_twse':
+                    q=urllib.parse.urlencode({'date':date.replace('-',''),'selectType':'ALLBUT0999','response':'json'})
+                    values=tw_inst(get(TW+'fund/T86?'+q),date)
+                else:
+                    y,m,d=map(int,date.split('-'));roc=f'{y-1911}/{m:02d}/{d:02d}'
+                    q=urllib.parse.urlencode({'type':'Daily','sect':'EW','date':roc,'id':'','response':'json'})
+                    values=dated_ot_inst(get('https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?'+q),date)
+                for code,row in values.items():
+                    k=key+':'+code;prev={v['date']:v for v in history.get(k,[])}
+                    prev[date]={'date':date,'total':row['total'],'foreign':row['foreign'],'trust':row['trust']}
+                    history[k]=[prev[d] for d in sorted(prev)[-20:]]
+                done.add(date);fetched+=1
+            except Exception as e:errors.append(date+': '+str(e)[:450])
+            time.sleep(1)
+        days[key]=sorted(done.intersection(sessions))
+        report[key]={'sessions':len(days[key]),'target':20,'added':fetched,'errors':errors}
+        print('history',key,report[key],flush=True)
+    return report
+
 def run():
-    date=json.loads((SITE/'data.json').read_text(encoding='utf-8'))['date']
+    prices=json.loads((SITE/'data.json').read_text(encoding='utf-8'));date=prices['date']
     path=SITE/'credit.json'; prior=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
     prior=prior if prior.get('date')==date else {}
     q=urllib.parse.urlencode({'date':date.replace('-',''),'selectType':'ALL','response':'json'})
@@ -126,15 +180,17 @@ def run():
             status[key]={'ok':False,'date':date if records[key] else None,'count':len(records[key]),'source':url,'fetched':prior.get('status',{}).get(key,{}).get('fetched'),'error':str(e)[:500]}
         print(key,status[key],flush=True)
     # Daily snapshots only, retain up to 20 validated sessions per stock, without fake backfill.
-    history=prior.get('history',{}) if prior else {}
+    history={};days={}
     if path.exists():
-        old=json.loads(path.read_text(encoding='utf-8'));history=old.get('history',{})
+        old=json.loads(path.read_text(encoding='utf-8'));history=old.get('history',{});days=old.get('history_days',{})
     for key in ('inst_twse','inst_tpex'):
+        if status[key]['ok']:days[key]=sorted(set(days.get(key,[]))|{date})[-20:]
         for c,row in records[key].items():
             k=key+':'+c; prev={v['date']:v for v in history.get(k,[])}
             prev[date]={'date':date,'total':row['total'],'foreign':row['foreign'],'trust':row['trust']}
             history[k]=[prev[d] for d in sorted(prev)[-20:]]
-    save_json(path,{'date':date,'updated':now().isoformat(timespec='seconds'),'records':records,'status':status,'history':history})
+    report=historical_institution(prices,history,days)
+    save_json(path,{'date':date,'updated':now().isoformat(timespec='seconds'),'records':records,'status':status,'history':history,'history_days':days,'history_status':report})
 def selftest():
     assert margin_record(100,110,10,12)['margin_pct']==10
     assert margin_record(0,2,0,1)['margin_pct'] is None
