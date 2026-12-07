@@ -1,6 +1,9 @@
 name: Taiwan stock daily research
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/daily.yml']
   schedule:
     - cron: '17 10,13 * * 1-5'
     - cron: '17 0 * * 2-6'
@@ -14,6 +17,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       artifact: ${{ steps.artifact.outputs.name }}
     steps:
@@ -23,6 +27,10 @@ jobs:
           python-version: '3.12'
       - name: Offline tests
         run: python -m unittest discover -s scripts -p 'test_*.py'
+      - name: Validate dashboard JavaScript
+        run: |
+          python -c "from pathlib import Path; s=Path('site/index.html').read_text(); Path('/tmp/stock-ui.js').write_text(s.rsplit('<script>',1)[1].split('</script>',1)[0])"
+          node --check /tmp/stock-ui.js
       - name: Collect prices and update simulation
         run: python scripts/update.py
       - name: Save historical state and website data
