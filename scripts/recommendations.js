@@ -28,16 +28,15 @@ function run(){
  const selection=models[0].selection;
  const ready=data.mode==='live'&&data.date===today&&credit.date===data.date&&risk.date===data.date&&research.market_date===data.date&&['inst_twse','inst_tpex','margin_twse','margin_tpex'].every(k=>credit.status?.[k]?.ok)&&['master_twse','master_tpex','revenue_twse','revenue_tpex'].every(k=>research.status?.[k]?.ok);
  if(ready)for(const {minLots,selection} of models){
-  if(store.days.some(x=>x.date===data.date&&x.min_lots===minLots&&x.version==='1.5.1'))continue;
-  const pick=(x,rank,tier)=>({date:data.date,code:x.r.code,name:x.r.name,market:x.r.market,rank,tier,min_lots:minLots,volume_shares:x.r.volume,signal_close:x.r.close,score:x.total,quality:x.quality,sector:x.industry?.sector||null,sector_strong:x.sector?.strong??null,risk_verified:x.guard.verified,checks:x.checks.map(([name,passed])=>({name,passed})),performance:{}});
-  const strict=selection.strict.slice(0,5).map((x,i)=>pick(x,i+1,'strict'));
-  const watch=selection.watch.filter(x=>!x.strict).slice(0,5).map((x,i)=>pick(x,i+1,'watch'));
-  store.days.push({date:data.date,created:now.toISOString(),version:'1.5.1',min_lots:minLots,strict_count:selection.strict.length,watch_count:selection.watch.filter(x=>!x.strict).length,entries:[...strict,...watch]});
+  if(store.days.some(x=>x.date===data.date&&x.min_lots===minLots&&x.version==='1.5.2'))continue;
+  const pick=(x,rank,tier)=>({date:data.date,code:x.r.code,name:x.r.name,market:x.r.market,rank,tier,category:x.category||tier,vol20:x.vol20??null,min_lots:minLots,volume_shares:x.r.volume,signal_close:x.r.close,score:x.total,quality:x.quality,sector:x.industry?.sector||null,sector_strong:x.sector?.strong??null,risk_verified:x.guard.verified,checks:x.checks.map(([name,passed])=>({name,passed})),performance:{}});
+  const entries=selection.picks.map((x,i)=>pick(x,i+1,x.strict?'strict':'watch'));
+  store.days.push({date:data.date,created:now.toISOString(),version:'1.5.2',min_lots:minLots,strict_count:selection.strict.length,watch_count:selection.watch.filter(x=>!x.strict).length,entries});
  }
  for(const d of store.days)for(const entry of d.entries){if(!calendar.includes(entry.date))continue;entry.performance=performance(entry,calendar,byCode.get(entry.code)?.bars||[],b)}
  const keepDates=new Set([...new Set(store.days.map(x=>x.date))].sort().slice(-120));
- store.days=store.days.filter(x=>keepDates.has(x.date)).sort((a,b)=>a.date.localeCompare(b.date)||(a.min_lots??0)-(b.min_lots??0));store.version='1.5.1';
- store.latest={date:data.date,updated:now.toISOString(),ready,strict:selection.strict.length,watch:selection.watch.length,excluded:selection.excluded,tiers:models.map(({minLots,selection})=>({min_lots:minLots,strict:selection.strict.length,watch:selection.watch.length})),reason:ready?'Same-day core sources validated; strict additionally requires risk checks; immutable first daily record per volume tier.':'Not recorded: required sources incomplete or not same local trading date.'};
+ store.days=store.days.filter(x=>keepDates.has(x.date)).sort((a,b)=>a.date.localeCompare(b.date)||(a.min_lots??0)-(b.min_lots??0));store.version='1.5.2';
+ store.latest={date:data.date,updated:now.toISOString(),ready,strict:selection.strict.length,watch:selection.watch.length,excluded:selection.excluded,tiers:models.map(({minLots,selection})=>({min_lots:minLots,strict:selection.strict.length,watch:selection.watch.length,picks:selection.picks.length,stable:selection.picks.filter(x=>x.category==='stable').length})),reason:ready?'Same-day core sources validated; strict additionally requires risk checks; immutable first daily record per volume tier and model version.':'Not recorded: required sources incomplete or not same local trading date.'};
  fs.writeFileSync(file+'.tmp',JSON.stringify(store));fs.renameSync(file+'.tmp',file);
  console.log('Recommendation archive',store.latest,'days',store.days.length);
 }
