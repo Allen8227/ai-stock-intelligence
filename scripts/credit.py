@@ -41,7 +41,7 @@ def ot_margin(rows,date,minimum=200):
     if len(out)<minimum: raise ValueError('TPEx margin insufficient validated rows '+str(len(out)))
     return out
 
-def ot_margin_dated(payload,date):
+def ot_margin_dated(payload,date,minimum=200):
     if str(payload.get('stat','')).lower()!='ok':raise ValueError('TPEx dated margin status not OK')
     from update import confirmed_tpex_date
     out={}
@@ -52,11 +52,11 @@ def ot_margin_dated(payload,date):
         # Accept only unambiguous explicitly labelled balance columns; never guess offsets.
         def find(*names):
             return next((i for i,x in enumerate(fields) if any(norm(n)==x for n in names)),None)
-        mp=find('融資前日餘額','融資前資餘額','融資前餘額')
-        mt=find('融資今日餘額','融資餘額','融資今餘額')
-        sp=find('融券前日餘額','融券前券餘額','融券前餘額')
-        st=find('融券今日餘額','融券餘額','融券今餘額')
-        ml=find('融資限額');nt=find('備註','註記')
+        mp=find('融資前日餘額','融資前資餘額','融資前餘額','前資餘額(張)','前資餘額')
+        mt=find('融資今日餘額','融資餘額','融資今餘額','資餘額')
+        sp=find('融券前日餘額','融券前券餘額','融券前餘額','前券餘額(張)','前券餘額')
+        st=find('融券今日餘額','融券餘額','融券今餘額','券餘額')
+        ml=find('融資限額','資限額');nt=find('備註','註記')
         # Grouped headers may repeat 前日餘額 and 今日餘額; require both repeated labels in order.
         if None in (mp,mt,sp,st):
             prev=[i for i,x in enumerate(fields) if x in ('前日餘額','前日','前餘額')]
@@ -67,7 +67,7 @@ def ot_margin_dated(payload,date):
             if len(r)<len(fields) or not re.fullmatch(r'[1-9][0-9]{3}',str(r[0]).strip()):continue
             m=margin_record(r[mp],r[mt],r[sp],r[st],r[ml] if ml is not None else None,r[nt] if nt is not None else None)
             if m:out[str(r[0]).strip()]=m
-    if len(out)<200:raise ValueError('TPEx dated margin insufficient verified rows '+str(len(out))+'; fields '+str([t.get('fields') for t in payload.get('tables',[])])[:300])
+    if len(out)<minimum:raise ValueError('TPEx dated margin insufficient verified rows '+str(len(out))+'; fields '+str([t.get('fields') for t in payload.get('tables',[])])[:300])
     return out
 
 def inst_record(f,t,d,total):
@@ -147,6 +147,9 @@ def selftest():
     except ValueError:pass
     p={'stat':'OK','date':'20261207','fields':['證券代號','外陸資買賣超股數(不含外資自營商)','投信買賣超股數','自營商買賣超股數','三大法人買賣超股數'],'data':[['2330','100','20','-10','110']]}
     assert tw_inst(p,'2026-12-07',1)['2330']['foreign']==100
+    fields=['代號','名稱','前資餘額(張)','資買','資賣','現償','資餘額','資屬證金','資使用率(%)','資限額','前券餘額(張)','券賣','券買','券償','券餘額','券屬證金','券使用率(%)','券限額','資券相抵(張)','備註']
+    p={'stat':'ok','date':'115/12/07','tables':[{'fields':fields,'data':[['3324','Test','100','20','10','0','110','0','10','1000','5','2','1','0','6','0','1','100','0','']]}]}
+    assert ot_margin_dated(p,'2026-12-07',1)['3324']['margin_change']==10
     print('Credit validation passed')
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--self-test',action='store_true');a=p.parse_args()
