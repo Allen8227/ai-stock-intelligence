@@ -74,3 +74,7 @@ Daily risk collector additionally records positive observed notice dates (distin
 ## V1.8 (2026-12-08)
 - E forward-only account: independent NT$1m; only immutable same-day verified V1.7 1,000-lot official picks, no retrospective entries. Stable up to 2 positions, other picks up to 8, target 40% each group, reserve 20% at order creation, per-name cap 20%/10%; price movements may change weights. 5% stop / 12% take at close, exact next session open estimates with fees, slippage and tax. Missing next-session quotes or missed sessions cancel; stop signals may be regenerated at later close. No actual trading. Same-date 0050 price benchmark from inception close excludes dividends and costs. E separate tracked state; A–D history and pending orders retained, A–C new signals minimum 1,000 lots.
 - UI keeps full sync panels in settings only, home KPI tracks E, E comparison in portfolio. Model archive remains V1.7.
+
+## V1.8.1 — monthly revenue and sector drill-down
+- Current previous-month MOPS reports (TWSE/TPEX domestic and foreign issuers) are checked when OpenAPI records lag; verify table period and columns, merge per stock without downgrading newer months, keep last known data. Partial filings allowed, not fabricated. Default fundamental view shows target month only; all latest records remains available. During days 1–15, incomplete target-month coverage prevents automatic skip.
+- Heatmap and ranking click selects constituent table and scrolls/focuses it, with back button; no change to E trading rules.

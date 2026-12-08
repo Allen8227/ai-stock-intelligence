@@ -2,6 +2,7 @@
 Independent of trading history. Source failures retain previously verified data with explicit status.
 """
 import json, re, argparse, csv, io, urllib.request
+from html.parser import HTMLParser
 from update import SITE, get, number, now, date_of, save_json
 TW='https://openapi.twse.com.tw/v1/'
 OT='https://www.tpex.org.tw/openapi/v1/'
@@ -37,7 +38,8 @@ def revenue(rows):
         yoy=number(first(r,'營業收入-去年同月增減(%)','去年同月增減(%)','去年同月增減百分比','營業收入-去年同月增減百分比'))
         mom=number(first(r,'營業收入-上月比較增減(%)','上月比較增減(%)','上月比較增減百分比','營業收入-上月比較增減百分比'))
         if not re.fullmatch(r'[1-9][0-9]{3}',c) or v is None: continue
-        result[c]={'period':period[:4]+'-'+period[4:],'revenue_k':v,'yoy':yoy,'mom':mom}
+        item={'period':period[:4]+'-'+period[4:],'revenue_k':v,'yoy':yoy,'mom':mom}
+        if c not in result or item['period']>=result[c]['period']: result[c]=item
     return result
 def valuation(rows,market_date):
     result={}
@@ -67,11 +69,66 @@ def get_master_csv():
         try: return list(csv.DictReader(io.StringIO(raw.decode(encoding))))
         except UnicodeDecodeError: continue
     raise ValueError('Cannot decode official company CSV')
+def previous_month(date):
+    y,m=map(int,date[:7].split('-'))
+    return f'{y if m>1 else y-1:04d}-{m-1 if m>1 else 12:02d}'
+
+class RevenueHTML(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows=[];self.row=None;self.cell=None;self.span=1
+    def handle_starttag(self,tag,attrs):
+        if tag=='tr': self.row=[];self.cell=None
+        elif tag in ('td','th') and self.row is not None:
+            self.cell=[];self.span=int(dict(attrs).get('colspan','1') or 1)
+    def handle_data(self,data):
+        if self.cell is not None:self.cell.append(data)
+    def handle_endtag(self,tag):
+        if tag in ('td','th') and self.cell is not None and self.row is not None:
+            self.row.append(''.join(self.cell).strip());self.row.extend(['']*max(0,self.span-1));self.cell=None
+        elif tag=='tr' and self.row is not None:
+            self.rows.append(self.row);self.row=None;self.cell=None
+
+def parse_month_html(raw,period):
+    y,m=map(int,period.split('-'))
+    plain=re.sub(r'<[^>]*>',' ',raw)
+    if not re.search(rf'(?:{y}|{y-1911})\s*(?:年|/)\s*0?{m}\s*(?:月|[/\s])',plain):
+        raise ValueError('Official report period not confirmed')
+    parser=RevenueHTML();parser.feed(raw);out={};header=False
+    def norm(x):return re.sub(r'\s+','',x)
+    for cells in parser.rows:
+        row=[norm(x) for x in cells]
+        if len(row)>=7 and '公司代號' in row[0] and '公司名稱' in row[1] and '當月營收' in row[2] and '上月營收' in row[3] and ('去年當月營收' in row[4] or '去年同月營收' in row[4]) and '上月比較增減' in row[5] and '去年同月增減' in row[6]:
+            header=True;continue
+        if not header or len(row)<7 or not re.fullmatch(r'[1-9][0-9]{3}',row[0]):continue
+        v=number(row[2])
+        if v is None:continue
+        out[row[0]]={'period':period,'revenue_k':v,'mom':number(row[5]),'yoy':number(row[6])}
+    if not header:raise ValueError('Official monthly revenue table header not recognized')
+    return out
+
+def fetch_month(period,market,part):
+    y,m=map(int,period.split('-'));url=f'https://mopsov.twse.com.tw/nas/t21/{market}/t21sc03_{y-1911}_{m}_{part}.html'
+    req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 TaiwanStockResearch/1.0'})
+    with urllib.request.urlopen(req,timeout=15) as f:raw=f.read()
+    for encoding in ('utf-8-sig','cp950','big5'):
+        try: html=raw.decode(encoding);break
+        except UnicodeDecodeError:continue
+    else:raise ValueError('Cannot decode monthly revenue report')
+    return parse_month_html(html,period),url
+
+def merge_revenue(*datasets):
+    out={}
+    for rows in datasets:
+        for c,v in rows.items():
+            if c not in out or v['period']>=out[c]['period']:out[c]=v
+    return out
+
 def run():
     path=SITE/'research.json'
     prior=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
     prices=json.loads((SITE/'data.json').read_text(encoding='utf-8'))
-    market_date=prices['date']; records={}; status={}
+    market_date=prices['date']; records={}; status={}; target=previous_month(now().date().isoformat())
     sources=[
       ('master_twse',TW+'opendata/t187ap03_L',master,500),
       ('master_tpex',OT+'mopsfin_t187ap03_O',master,300),
@@ -97,6 +154,22 @@ def run():
             records[key]=prior.get('records',{}).get(key,[] if key.startswith('news') else {})
             prev=prior.get('status',{}).get(key,{})
             status[key]={'ok':False,'count':len(records[key]),'fetched':prev.get('fetched'),'source':url,'error':str(e)[:180]}
+        if key.startswith('revenue_'):
+            old=prior.get('records',{}).get(key,{})
+            current=records[key] if status[key]['ok'] else {}
+            merged=merge_revenue(old,current)
+            extra=[];errors=[];sources_used=[]
+            if not merged or sum(v['period']==target for v in merged.values())<len(merged):
+                for part in (0,1):
+                    try:
+                        rows,source=fetch_month(target,'sii' if key.endswith('twse') else 'otc',part)
+                        extra.append(rows);sources_used.append(source)
+                    except Exception as exc:errors.append(str(exc)[:150])
+            merged=merge_revenue(merged,*extra)
+            records[key]=merged
+            st=status[key];st.update({'count':len(merged),'target_period':target,'target_count':sum(v['period']==target for v in merged.values()),'latest_period':max((v['period'] for v in merged.values()),default=None),'month_sources':sources_used,'month_errors':errors})
+            if any(extra):
+                st['fetched']=now().isoformat(timespec='seconds')
         print(key,status[key],flush=True)
     save_json(path,{'version':'1.3','market_date':market_date,'updated':now().isoformat(timespec='seconds'),'records':records,'status':status})
 def selftest():
@@ -108,7 +181,15 @@ def selftest():
     assert not valuation([{'Code':'2330','Date':'20261208','PEratio':'12'}],'2026-12-07')
     assert valuation([{'Code':'2330','PEratio':'12'}],'2026-12-07')['2330']['date'] is None
     assert announcements([{'公司代號':'2330','發言日期':'1151207','主旨 ':'Test'}])[0]['title']=='Test'
-    print('Research metadata tests passed')
+    assert previous_month('2026-01-01')=='2025-12'
+    assert previous_month('2026-12-08')=='2026-11'
+    raw='<h2>115年11月營收</h2><table><tr><th>公司代號</th><th>公司名稱</th><th>當月營收</th><th>上月營收</th><th>去年當月營收</th><th>上月比較增減(%)</th><th>去年同月增減(%)</th></tr><tr><td>2330</td><td>測試</td><td>1,234</td><td>1,000</td><td>1,100</td><td>23.4</td><td>12.18</td></tr></table>'
+    parsed=parse_month_html(raw,'2026-11')
+    assert parsed['2330']['revenue_k']==1234 and parsed['2330']['yoy']==12.18
+    try:parse_month_html(raw,'2026-10');assert False
+    except ValueError:pass
+    assert merge_revenue(parsed,{'2330':{'period':'2026-10'}})['2330']['period']=='2026-11'
+    print('Research metadata and monthly fallback tests passed')
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--self-test',action='store_true');a=p.parse_args()
     selftest() if a.self_test else run()
