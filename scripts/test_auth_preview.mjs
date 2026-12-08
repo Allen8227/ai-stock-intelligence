@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict';
 import {handle} from '../worker/auth-preview.mjs';
-const base='https://test.example',uid='11111111-1111-1111-1111-111111111111',token='fake.test.token.012345678901234567890',env={SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_PUBLISHABLE_KEY:'fake',ASSETS:{fetch:async req=>new Response(new URL(req.url).pathname==='/'?'<html><head></head><body><script defer src="profiles.js?v=1.7"></script>StockWorkspace</body></html>':'asset')}};
-let active=true,preference,role='member',adminWrites=0;const target='22222222-2222-2222-2222-222222222222';
-globalThis.fetch=async(url,options)=>{
+import fs from 'node:fs';
+const source=fs.readFileSync(new URL('../supabase/functions/stock-member-admin/handler.js',import.meta.url),'utf8');
+const {createHandler}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const base='https://test.example',uid='11111111-1111-1111-1111-111111111111',token='fake.test.012345678901234567890',env={SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_PUBLISHABLE_KEY:'fake',ASSETS:{fetch:async req=>new Response(new URL(req.url).pathname==='/'?'<html><head></head><body><script defer src="profiles.js?v=1.7"></script>StockWorkspace</body></html>':'asset')}};
+let active=true,preference,role='member',adminWrites=0,edgeCalls=0;const target='22222222-2222-2222-2222-222222222222';
+const edgeEnv={SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_PUBLISHABLE_KEYS:JSON.stringify({default:'fake'}),SUPABASE_SECRET_KEYS:JSON.stringify({default:'sb_secret_fixture'})};
+const mockFetch=async(url,options)=>{
+ if(url.includes('/functions/v1/stock-member-admin')){edgeCalls++;assert.equal(options.headers.apikey,'fake');assert.equal(options.headers.authorization,'Bearer '+token);return edgeHandler(new Request(url,options))}
  if(options.headers.apikey==='sb_secret_fixture'){
   if(url.includes('/auth/v1/admin/users?page='))return Response.json({users:[{id:uid,email:'test@example.com',email_confirmed_at:'2026-12-08'},{id:target,email:'member@example.com'}]});
   if(url.includes('/auth/v1/admin/users')&&options.method==='POST'){adminWrites++;return Response.json({id:target})}
   if(url.includes('/auth/v1/admin/users/')&&options.method==='PUT'){adminWrites++;return Response.json({id:target})}
   if(url.includes('/stock_members')&&options.method==='POST'){adminWrites++;return new Response(null,{status:201})}
+  if(url.includes('/stock_members')&&options.method==='PATCH'){adminWrites++;return Response.json([{user_id:target,role:'member',active:false}])}
+  if(url.includes('/stock_members?')&&url.includes('user_id=eq.'))return Response.json([{user_id:target,role:'member',active:true}]);
   if(url.includes('/stock_members'))return Response.json([{user_id:uid,role:'admin',active:true},{user_id:target,role:'member',active:true}]);
  }
  if(url.includes('/auth/v1/health'))return Response.json({status:'ok'});
@@ -17,6 +24,7 @@ globalThis.fetch=async(url,options)=>{
  if(url.includes('/stock_preferences')){if(options.method==='POST'){preference=JSON.parse(options.body);return new Response(null,{status:201})}return Response.json([{watchlist:['2330'],min_lots:1000}])}
  if(url.includes('/logout'))return new Response(null,{status:204});return new Response(null,{status:404});
 };
+const edgeHandler=createHandler(k=>edgeEnv[k],mockFetch);globalThis.fetch=mockFetch;
 const req=(p,method='GET',data,auth=false,origin=base)=>new Request(base+p,{method,headers:{...(auth?{cookie:'__Secure-stock_v19='+token}:{}),...(method!=='GET'?{origin,'content-type':'application/json'}:{})},body:data?JSON.stringify(data):undefined});
 const root=await handle(req('/'),env);assert.equal(root.status,303);assert.equal(root.headers.get('location'),'/v19/platform/');
 assert.equal((await handle(req('/index.html'),env)).status,303);
@@ -38,18 +46,23 @@ for(const path of ['/v19/platform/data.json','/v19/platform/research.json','/v19
 assert.equal((await handle(req('/v19/api/prefs','PUT',{watchlist:['2330'],min_lots:5000,user_id:'another'},true),env)).status,200);assert.equal(preference.user_id,uid);
 assert.equal((await handle(req('/v19/api/prefs','PUT',{watchlist:['bad'],min_lots:5},true),env)).status,400);
 assert.equal((await handle(req('/v19/api/admin/members','GET',null,true),env)).status,403);
-role='admin';assert.equal((await handle(req('/v19/api/admin/members','GET',null,true),env)).status,503);
-env.SUPABASE_ADMIN_SECRET='sb_secret_fixture';
+assert.equal(edgeCalls,0);
+assert.equal((await edgeHandler(new Request(base,{method:'POST',body:'{}'}))).status,401);
+const direct=action=>new Request(base,{method:'POST',headers:{authorization:'Bearer '+token},body:JSON.stringify(action)});
+assert.equal((await edgeHandler(direct({action:'members'}))).status,403);
+role='admin';assert.equal((await handle(req('/v19/api/session','GET',null,true),env)).status,200);
+assert.equal((await handle(req('/v19/api/admin/create','POST',{email:'new@example.com',password:'short'},true),env)).status,400);
+assert.equal(adminWrites,0);
 const list=await handle(req('/v19/api/admin/members','GET',null,true),env);assert.equal(list.status,200);assert.equal((await list.json()).members.length,2);
 assert.equal((await handle(req('/v19/api/admin/active','POST',{id:uid,active:false},true),env)).status,400);
-assert.equal((await handle(req('/v19/api/admin/create','POST',{email:'new@example.com',password:'fixture-strong-password'},true),env)).status,200);assert.equal(adminWrites,2);
+assert.equal((await handle(req('/v19/api/admin/create','POST',{email:'new@example.com',password:'fixture-strong-password',role:'admin'},true),env)).status,200);assert.equal(adminWrites,2);
 assert.equal((await handle(req('/v19/api/admin/active','POST',{id:target,active:false},true),env)).status,200);
 assert.equal((await handle(req('/v19/api/admin/reset','POST',{id:target,password:'fixture-new-password'},true),env)).status,200);
 assert.equal((await handle(req('/v19/platform/admin.js','GET',null,true),env)).status,200);
-role='member';assert.equal((await handle(req('/v19/platform/admin.js','GET',null,true),env)).status,403);assert.equal((await handle(req('/v19/api/admin/active','POST',{id:target,active:true},true),env)).status,403);assert.equal(adminWrites,4);
+role='member';assert.equal((await handle(req('/v19/platform/admin.js','GET',null,true),env)).status,403);assert.equal((await handle(req('/v19/api/admin/active','POST',{id:target,active:true},true),env)).status,403);assert.equal(adminWrites,4);assert.equal((await edgeHandler(direct({action:'active',id:target,active:true}))).status,403);assert.equal(adminWrites,4);
 role='member';assert.equal((await handle(req('/v19/api/prefs','PUT',{watchlist:['00937B'],min_lots:1000},true),env)).status,200);
 active=false;assert.equal((await handle(req('/v19/api/session','GET',null,true),env)).status,401);assert.equal((await handle(req('/v19/platform/data.json','GET',null,true),env)).status,401);
 assert.equal((await handle(req('/v19/api/login','POST',{email:'test@example.com',password:'example'}),env)).status,403);
 globalThis.fetch=async()=>{throw Error('connection failed')};
 const failed=await handle(req('/v19/api/health'),env);assert.equal((await failed.json()).upstream,'NETWORK');
-console.log('V1.9.3 mandatory authentication, protected assets, admin permissions and health fixtures passed');
+console.log('V1.9.4 Worker + independent Edge Function tests, member CRUD, no Cloudflare secret, protected assets and permissions passed');
