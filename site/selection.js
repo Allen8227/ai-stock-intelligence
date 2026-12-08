@@ -1,9 +1,9 @@
-/* V1.6.1: shared selection engine for browser and immutable daily recorder. */
+/* V1.7: shared selection engine for browser and immutable daily recorder. */
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.StockSelection=api})(typeof globalThis!=='undefined'?globalThis:this,function(){
 'use strict';
 const fmt=(v,d=0)=>v==null?'—':Number(v).toLocaleString('zh-TW',{minimumFractionDigits:d,maximumFractionDigits:d});
 const pct=v=>v==null?'—':(v>0?'+':'')+fmt(v,2)+'%';
-const VERSION='1.6.1';
+const VERSION='1.7';
 const VOLUME_TIERS=[1000,5000,10000];
 const normalizeLots=n=>VOLUME_TIERS.includes(Number(n))?Number(n):1000;
 function build(data,research,credit,risk,minLots=1000){

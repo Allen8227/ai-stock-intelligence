@@ -58,3 +58,10 @@ Home shows up to ten research candidates from verified and pending-risk pools, w
 ### V1.6.1 surveillance radar
 
 Daily risk collector additionally records positive observed notice dates (distinct market days; lower bound, not legal count), TWSE historical notice report and official cumulative-warning lists. Same-date verification required before a warning can be labeled next-business-day conditional disposition. Existing strict selection and four original risk sources remain unchanged. Missing sources are explicitly marked; no estimated deadline for ordinary attention stocks. Official announced disposal periods take precedence.
+
+
+## V1.7 (2026-12-08)
+- Home defaults to verified formal picks (up to ten, up to two relatively low-volatility priorities, three per sector). Mixed research and pending-risk candidates remain accessible in separate tabs. Never pad missing picks.
+- Independent 1,000 / 5,000 / 10,000 lot institutional net-buy threshold on daily strong-stock radar and stock-signal intersection; same-day successful official credit source required, no fallback for this filter. Existing traded-volume floor remains separate. Formal recommendation logic and archive use traded-volume tiers, not the optional radar filter.
+- Local account creation requires password confirmation; local password change requires old password. Public quotes and JSON remain public; no server login or cross-device sync. Existing profiles, watchlists, market history, and archived picks are retained.
+- Institutional CSV and detail show lots rather than shares. V1.7 archive is versioned, not backfilled.
