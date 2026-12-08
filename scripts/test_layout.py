@@ -38,7 +38,7 @@ class LayoutTest(unittest.TestCase):
         self.assertIn('fundamentals',m.locations['newsList'])
         self.assertIn('portfolio',m.locations['acctCards'])
         self.assertIn('globalSearch',m.locations['globalQuery'])
-        for name in ['homeE','homeEChart','homeBrief','briefRows','recommendPanel']:
+        for name in ['homeE','homeEChart','homeBrief','briefRows','recommendPanel','homeStrategyTabs','strategyCompare','strategyCompareTable']:
             self.assertIn('home',m.locations[name])
         self.assertIn('moreDialog',m.locations['moreTitle'])
 
@@ -76,7 +76,20 @@ window.addEventListener('load',()=>{
    if(getComputedStyle(side).display==='none'||getComputedStyle(dock).display!=='none')throw Error('Desktop navigation');
    const e=document.getElementById('homeE').getBoundingClientRect(),brief=document.getElementById('homeBrief').getBoundingClientRect();if(Math.abs(e.top-brief.top)>2||e.right>brief.left+1)throw Error('Desktop hero grid');
  }
- document.getElementById('homeEOpen').click();if(view!=='portfolio'||account!=='E')throw Error('Home portfolio routing');
+ for(const k of ['A','B','C','D','E']){
+   document.querySelector('[data-home-strategy="'+k+'"]').click();
+   const a=homeAccount();if(homeStrategy!==k||a.id!==k||!document.getElementById('homeStrategyTitle').textContent.startsWith(k+' 策略'))throw Error('Strategy switch '+k);
+   if(document.querySelectorAll('[data-home-strategy][aria-pressed="true"]').length!==1||readHomeStrategy()!==k)throw Error('Strategy preference '+k);
+   if(document.documentElement.scrollWidth>innerWidth+2)throw Error('Strategy overflow '+k);
+ }
+ document.querySelector('[data-compare-strategy="B"]').click();if(homeStrategy!=='B')throw Error('Comparison routing');
+ document.getElementById('homeEOpen').click();if(view!=='portfolio'||account!=='B')throw Error('Home portfolio routing');
+ go('home');chooseHomeStrategy('E');if(homeStrategy!=='E'||readHomeStrategy()!=='E')throw Error('Restore default fixture');
+ const records='ABCDE'.split('').map((id,i)=>({id,curve:[{date:'2026-12-01',value:100},{date:'2026-12-02',value:100+i*5}]}));
+ const cmp=comparableReturns(records);if(cmp.rows[0].id!=='E'||cmp.rows[0].rank!==1||cmp.rows[4].id!=='A'||cmp.rows[4].rank!==5||cmp.start!=='2026-12-01')throw Error('Same-period ranking');
+ records[4].curve=records[4].curve.slice(-1);if(comparableReturns(records).rows.length)throw Error('Insufficient dates ranked');
+ if(realizedForCompare({closed:2,equity:100,trades:[{side:'賣出',pnl:10}]})!==null||realizedForCompare({closed:1,equity:100,trades:[{side:'賣出',pnl:10}]})!==10)throw Error('Partial realized PnL');
+ if(document.querySelectorAll('#strategyCompareTable tbody tr').length!==5)throw Error('Comparison row count');
  go('home');document.getElementById('briefOpen').click();if(recommendMode!=='formal')throw Error('Brief routing');
  window.scrollTo(0,0);
  const exact=searchStocks('２３３０')[0];if(exact?.code!=='2330')throw Error('Exact/fullwidth search');

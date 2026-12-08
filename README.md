@@ -109,3 +109,6 @@ Member administration now uses Supabase Edge Function stock-member-admin with ve
 
 ### V2.0 Premium
 Desktop research terminal with fixed/sticky sidebar, adaptive tablet and mobile bottom navigation, real E-account equity history and formal selection summary; refined typography, color, spacing, score dial and member header. Same protected data paths, membership functions, daily collection, V1.8.2 selection and E strategy accounting. No push notifications, fake quotes or fabricated curves. Browser regression tests cover 1440/1024/768/430/375 viewports, all nine views, mobile navigation and search. PWA and Web Push remain separate planned releases.
+
+### V2.0.1 home portfolio switch
+A–E dashboard selector defaults to E and persists per browser/device via localStorage; opens the selected strategy's detailed portfolio. Comparison shows existing reported equity, cumulative return, drawdown, realized P&L only when complete or provided by E metrics, and closed-trade win rate. Common-period rankings use first and last dates shared by all five equity curves; fewer than two common dates means no rank, display mode never ranks. Existing history, simulation logic, auth and data collection unchanged. No cloud preference/schema changes or notifications added.
