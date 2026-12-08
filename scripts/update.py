@@ -263,7 +263,7 @@ def live():
     prior=json.loads((SITE/'data.json').read_text(encoding='utf-8')) if (SITE/'data.json').exists() else {}
     if prior.get('mode')=='live' and d1<prior.get('date',''):
         raise RuntimeError('Stale market source; previous published data retained')
-    if prior.get('mode')=='live' and d1<today and d1==prior.get('date') and local.weekday()<5:
+    if prior.get('mode')=='live' and d1<today and d1==prior.get('date') and local.weekday()<5 and not prior.get('status',{}).get('simulation_pending'):
         print('No new validated market date (holiday or delayed source); retaining quote timestamp')
         return
     if d1>now().date().isoformat(): raise RuntimeError('Future date')
