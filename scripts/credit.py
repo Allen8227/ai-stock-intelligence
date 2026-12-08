@@ -52,10 +52,10 @@ def ot_margin_dated(payload,date,minimum=200):
         # Accept only unambiguous explicitly labelled balance columns; never guess offsets.
         def find(*names):
             return next((i for i,x in enumerate(fields) if any(norm(n)==x for n in names)),None)
-        mp=find('融資前日餘額','融資前資餘額','融資前餘額','前資餘額(張)','前資餘額')
-        mt=find('融資今日餘額','融資餘額','融資今餘額','資餘額')
-        sp=find('融券前日餘額','融券前券餘額','融券前餘額','前券餘額(張)','前券餘額')
-        st=find('融券今日餘額','融券餘額','融券今餘額','券餘額')
+        mp=find('融資前日餘額','融資前資餘額','融資前餘額','前資餘額(張)','前資餘額','前資餘額（張）')
+        mt=find('融資今日餘額','融資餘額','融資今餘額','資餘額','資餘額(張)','資餘額（張）')
+        sp=find('融券前日餘額','融券前券餘額','融券前餘額','前券餘額(張)','前券餘額','前券餘額（張）')
+        st=find('融券今日餘額','融券餘額','融券今餘額','券餘額','券餘額(張)','券餘額（張）')
         ml=find('融資限額','資限額');nt=find('備註','註記')
         # Grouped headers may repeat 前日餘額 and 今日餘額; require both repeated labels in order.
         if None in (mp,mt,sp,st):
@@ -67,7 +67,9 @@ def ot_margin_dated(payload,date,minimum=200):
             if len(r)<len(fields) or not re.fullmatch(r'[1-9][0-9]{3}',str(r[0]).strip()):continue
             m=margin_record(r[mp],r[mt],r[sp],r[st],r[ml] if ml is not None else None,r[nt] if nt is not None else None)
             if m:out[str(r[0]).strip()]=m
-    if len(out)<minimum:raise ValueError('TPEx dated margin insufficient verified rows '+str(len(out))+'; fields '+str([t.get('fields') for t in payload.get('tables',[])])[:300])
+    if len(out)<minimum:
+        dates=[payload.get('date'),payload.get('title')]+[(t.get('date'),t.get('title')) for t in payload.get('tables',[])]
+        raise ValueError('TPEx dated margin insufficient verified rows '+str(len(out))+'; returned dates '+str(dates)[:200]+'; fields '+str([t.get('fields') for t in payload.get('tables',[])])[:250])
     return out
 
 def inst_record(f,t,d,total):
@@ -178,9 +180,22 @@ def run():
         try:
             try: records[key]=fn(get(url),date)
             except Exception:
-                if key!='margin_tpex':raise
-                url='https://www.tpex.org.tw/www/zh-tw/margin/balance?'+urllib.parse.urlencode({'date':date.replace('-','/'),'response':'json'})
-                records[key]=ot_margin_dated(get(url),date)
+                y,m,d=map(int,date.split('-'));roc=f'{y-1911}/{m:02d}/{d:02d}'
+                if key=='inst_tpex':
+                    url='https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?'+urllib.parse.urlencode({'type':'Daily','sect':'EW','date':roc,'id':'','response':'json'})
+                    records[key]=dated_ot_inst(get(url),date)
+                elif key=='margin_tpex':
+                    errors=[]
+                    for value in (roc,date.replace('-','/')):
+                        url='https://www.tpex.org.tw/www/zh-tw/margin/balance?'+urllib.parse.urlencode({'date':value,'response':'json'})
+                        try:
+                            payload=get(url)
+                            records[key]=ot_margin_dated(payload,date)
+                            break
+                        except Exception as exc:
+                            errors.append(value+': '+str(exc)[:180])
+                    else:raise ValueError('TPEx margin dated attempts: '+' | '.join(errors))
+                else:raise
             status[key]={'ok':True,'date':date,'count':len(records[key]),'source':url,'fetched':now().isoformat(timespec='seconds')}
         except Exception as e:
             records[key]=prior.get('records',{}).get(key,{})
@@ -217,6 +232,8 @@ def selftest():
     fields=['代號','名稱','前資餘額(張)','資買','資賣','現償','資餘額','資屬證金','資使用率(%)','資限額','前券餘額(張)','券賣','券買','券償','券餘額','券屬證金','券使用率(%)','券限額','資券相抵(張)','備註']
     p={'stat':'ok','date':'115/12/07','tables':[{'fields':fields,'data':[['3324','Test','100','20','10','0','110','0','10','1000','5','2','1','0','6','0','1','100','0','']]}]}
     assert ot_margin_dated(p,'2026-12-07',1)['3324']['margin_change']==10
+    try:ot_margin_dated(p,'2026-12-08',1);assert False
+    except ValueError:pass
     fields=['代號','名稱']+['買進股數','賣出股數','買賣超股數']*7+['三大法人買賣超股數合計']
     row=['3324','Test',100,20,80,10,5,5,110,25,85,40,20,20,30,20,10,2,7,-5,32,27,5,105]
     p={'stat':'ok','date':'115/12/07','tables':[{'fields':fields,'data':[row]}]}

@@ -5,7 +5,7 @@ const day=t=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numer
 const read=n=>{try{return JSON.parse(fs.readFileSync(path.join(site,n),'utf8'))}catch{return null}};
 function ready(d,r,c,k,a,t){
  const date=day(t);
- return !!(d?.mode==='live'&&d.date===date&&!d.status?.simulation_pending&&r?.market_date===date&&c?.date===date&&k?.date===date&&a?.latest?.date===date&&a.latest.ready===true&&a.version==='1.7'&&
+ return !!(d?.mode==='live'&&d.date===date&&!d.status?.simulation_pending&&r?.market_date===date&&c?.date===date&&k?.date===date&&a?.latest?.date===date&&a.latest.ready===true&&a.version==='1.8.2'&&
  ['master_twse','master_tpex','revenue_twse','revenue_tpex'].every(x=>r.status?.[x]?.ok===true)&&
  ['inst_twse','inst_tpex','margin_twse','margin_tpex'].every(x=>c.status?.[x]?.ok===true&&c.status[x].date===date)&&
  ['notice_twse','notice_tpex','disposal_twse','disposal_tpex'].every(x=>k.status?.[x]?.ok===true&&k.status[x].date_confirmed===true));
@@ -22,7 +22,8 @@ function scheduledSlot(cron,start){
 function plan(event,d,r,c,k,a,t){
  const date=day(t),n=Number(date.slice(-2));
  const monthlyPending=n<=15&&['revenue_twse','revenue_tpex'].some(k=>{const v=r?.status?.[k];return Number(v?.target_count||0)<Number(v?.count||1)});
- return event==='schedule'&&ready(d,r,c,k,a,t)&&!monthlyPending
+ const historyPending=!!c?.history_status&&['inst_twse','inst_tpex'].some(k=>Number(c.history_status[k]?.sessions||0)<20);
+ return event==='schedule'&&ready(d,r,c,k,a,t)&&!monthlyPending&&!historyPending
 }
 function main(){
  const [d,r,c,k,a]=['data.json','research.json','credit.json','risk.json','recommendations.json'].map(read),env=process.env,now=new Date().toISOString();
