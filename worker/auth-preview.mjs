@@ -35,7 +35,7 @@ export async function handle(req,env){
  if(p==='/v19/api/health'&&m==='GET'){
   const configured=!!(env.SUPABASE_URL&&env.SUPABASE_PUBLISHABLE_KEY);let upstream='NOT-CONFIGURED';
   if(configured)try{const r=await supa(env,'/auth/v1/health');upstream=r.ok?'OK':'HTTP-'+r.status}catch(e){upstream=e instanceof UpstreamError?e.code:'UNKNOWN'}
-  return json({version:'1.9-preview',revision:'1.9.4-member-repair',configured,upstream});
+  return json({version:'1.9-preview',revision:'2.0-premium',configured,upstream});
  }
  if(!env.SUPABASE_URL||!env.SUPABASE_PUBLISHABLE_KEY)return json({error:'雲端驗證尚未設定'},503);
  if(p==='/v19/'&&m==='GET')return asset(env,u,'/v19/');
@@ -88,9 +88,8 @@ export async function handle(req,env){
  if(p==='/v19/platform/'&&m==='GET'){
   const r=await asset(env,u,'/');if(!r.ok)return json({error:'平台讀取失敗'},503);
   let html=await r.text();if(!html.includes('src="profiles.js?v=1.7"')||!html.includes('StockWorkspace'))return json({error:'平台版本不相容'},503);
-  html=html.replace(/<script defer src="profiles\.js[^"]*"><\/script>/,'<script defer src="/v19/platform/cloud.js"></script>').replace('<body>','<body style="visibility:hidden">').replace('訪客｜帳號','雲端會員｜帳號').replace('智慧投資分析 V1.8.3','智慧投資分析 V1.9.1 Private').replace('台股研究平台 V1.8.3','台股研究平台 V1.9.1 Private').replace('V1.8.3 · 資料日期','V1.9.1 Private · 資料日期');
+  html=html.replace(/<script defer src="profiles\.js[^"]*"><\/script>/,'<script defer src="/v19/platform/cloud.js"></script>').replace('<body>','<body style="visibility:hidden">').replace('本機自選清單','雲端會員自選清單').replace('帳號為瀏覽器本機工作區，不是伺服器登入或網站存取權限。','本正式網站採伺服器端會員登入驗證。').replace('自選股為本機保存；公開頁面只應包含公開行情及虛擬帳戶。','自選股與成交門檻依會員同步；模擬策略為共用研究帳戶，不執行真實交易。');
   if(user.role==='admin')html=html.replace('</head>','<script defer src="/v19/platform/admin.js"></script></head>');
-  html=html.replaceAll('V1.9.1 Private','V1.9.4 Private');
   return new Response(html,{headers:{...H,'content-type':'text/html; charset=utf-8'}});
  }
  if(p==='/v19/platform/admin.js'&&m==='GET')return user.role==='admin'?asset(env,u,'/v19/admin-center.js'):json({error:'僅管理員可操作'},403);
@@ -98,4 +97,4 @@ export async function handle(req,env){
  if(p.startsWith('/v19/platform/')&&m==='GET'){const name=p.slice('/v19/platform/'.length);if(assetNames.has(name))return asset(env,u,'/'+name)}
  return json({error:'找不到頁面'},404);
 }
-export default {async fetch(req,env){try{return await handle(req,env)}catch(e){const code=e instanceof UpstreamError?e.stage+' / '+e.code:'WORKER-INTERNAL';console.error('V1.9.4 private failure',code);return json({error:'雲端驗證暫時無法使用（'+code+'）',code},503)}}};
+export default {async fetch(req,env){try{return await handle(req,env)}catch(e){const code=e instanceof UpstreamError?e.stage+' / '+e.code:'WORKER-INTERNAL';console.error('V2.0 private failure',code);return json({error:'雲端驗證暫時無法使用（'+code+'）',code},503)}}};

@@ -38,6 +38,9 @@ class LayoutTest(unittest.TestCase):
         self.assertIn('fundamentals',m.locations['newsList'])
         self.assertIn('portfolio',m.locations['acctCards'])
         self.assertIn('globalSearch',m.locations['globalQuery'])
+        for name in ['homeE','homeEChart','homeBrief','briefRows','recommendPanel']:
+            self.assertIn('home',m.locations[name])
+        self.assertIn('moreDialog',m.locations['moreTitle'])
 
 PROBE=r"""
 <script>
@@ -61,6 +64,21 @@ window.addEventListener('load',()=>{
    }
  }
  if(document.getElementById('methodology').open)throw Error('Rules not collapsed');
+ go('home');
+ const dock=document.querySelector('.mobileDock'),side=document.querySelector('aside'),mobile=innerWidth<=900;
+ if(mobile){
+   if(getComputedStyle(dock).position!=='fixed'||getComputedStyle(dock).display==='none'||getComputedStyle(side).display!=='none')throw Error('Mobile navigation');
+   const rect=dock.getBoundingClientRect();if(rect.left<-1||rect.right>innerWidth+1||Math.abs(rect.bottom-innerHeight)>2)throw Error('Dock geometry');
+   document.getElementById('mobileMore').click();if(!document.getElementById('moreDialog').open)throw Error('More menu did not open');
+   document.querySelector('#moreDialog [data-view="chips"]').click();if(view!=='chips'||document.getElementById('moreDialog').open||!document.getElementById('mobileMore').classList.contains('active'))throw Error('More menu routing');
+   document.querySelector('.mobileDock [data-view="home"]').click();if(view!=='home'||document.getElementById('mobileMore').classList.contains('active'))throw Error('Dock routing');
+ }else{
+   if(getComputedStyle(side).display==='none'||getComputedStyle(dock).display!=='none')throw Error('Desktop navigation');
+   const e=document.getElementById('homeE').getBoundingClientRect(),brief=document.getElementById('homeBrief').getBoundingClientRect();if(Math.abs(e.top-brief.top)>2||e.right>brief.left+1)throw Error('Desktop hero grid');
+ }
+ document.getElementById('homeEOpen').click();if(view!=='portfolio'||account!=='E')throw Error('Home portfolio routing');
+ go('home');document.getElementById('briefOpen').click();if(recommendMode!=='formal')throw Error('Brief routing');
+ window.scrollTo(0,0);
  const exact=searchStocks('２３３０')[0];if(exact?.code!=='2330')throw Error('Exact/fullwidth search');
  if(searchStocks('臺積電')[0]?.code!=='2330')throw Error('Chinese alias');
  for(const el of all){
@@ -90,14 +108,14 @@ def browser():
         src=(SITE/'index.html').read_text(encoding='utf-8')
         assert '</body>' in src
         (d/'index.html').write_text(src.replace('</body>',PROBE+'</body>'),encoding='utf-8')
-        for width,height in [(1440,900),(430,844)]:
+        for width,height in [(1440,900),(1024,768),(768,1024),(430,844),(375,812)]:
             result=subprocess.run([chrome,'--headless','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--allow-file-access-from-files','--no-first-run','--user-data-dir='+str(d/('profile'+str(width))),f'--window-size={width},{height}','--virtual-time-budget=4000','--dump-dom',(d/'index.html').as_uri()],capture_output=True,text=True,timeout=45)
             import re,html
             match=re.search(r'<pre id="layout-test-result">([^<]*)</pre>',result.stdout)
             msg=html.unescape(match.group(1)) if match else 'No browser result: '+result.stderr[-600:]
             print(msg,flush=True)
             assert result.returncode==0 and msg.startswith('LAYOUT-PASS'),msg
-            actual=int(msg.split()[1][:-2]);assert (actual>1050 if width>1000 else actual<700),msg
+            actual=int(msg.split()[1][:-2]);assert (actual>900 if width>900 else actual<=900),msg
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--browser',action='store_true');args=parser.parse_args()

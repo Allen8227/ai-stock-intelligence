@@ -65,4 +65,4 @@ active=false;assert.equal((await handle(req('/v19/api/session','GET',null,true),
 assert.equal((await handle(req('/v19/api/login','POST',{email:'test@example.com',password:'example'}),env)).status,403);
 globalThis.fetch=async()=>{throw Error('connection failed')};
 const failed=await handle(req('/v19/api/health'),env);assert.equal((await failed.json()).upstream,'NETWORK');
-console.log('V1.9.4 Worker + independent Edge Function tests, member CRUD, no Cloudflare secret, protected assets and permissions passed');
+console.log('V2.0 Worker + independent Edge Function tests, member CRUD, no Cloudflare secret, protected assets and permissions passed');
