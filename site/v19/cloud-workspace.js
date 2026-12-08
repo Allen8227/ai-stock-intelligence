@@ -4,5 +4,5 @@
  try{const [{user},{prefs}]=await Promise.all([api('session'),api('prefs')]);let queue=Promise.resolve();const status=document.createElement('small');status.setAttribute('role','status');status.textContent='雲端設定已讀取';$('profileOpen').after(status);
  window.StockCloud={changed(){const snapshot=window.StockWorkspace.cloudPrefs();status.textContent='儲存中…';queue=queue.catch(()=>{}).then(()=>api('prefs','PUT',snapshot)).then(()=>{status.textContent='雲端已同步'}).catch(e=>{status.textContent='同步失敗：'+e.message})}};
  window.StockWorkspace.applyCloudPrefs(prefs);$('profileOpen').textContent='會員｜'+user.email;$('profileOpen').onclick=()=>location.assign('/v19/');document.body.style.visibility='visible';setInterval(()=>{if(!document.hidden)api('session').catch(e=>{status.textContent=e.message})},60000)
- }catch(e){document.body.style.visibility='hidden';location.replace('/v19/')}
+ }catch(e){document.body.style.visibility='hidden';location.replace('/v19/?error=workspace')}
 })();

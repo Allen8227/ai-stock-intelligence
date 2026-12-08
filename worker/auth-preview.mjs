@@ -5,7 +5,7 @@ const redir=location=>new Response(null,{status:303,headers:{...H,location}});
 const cookie=(token='',age=0)=>C+'='+token+'; Path=/v19/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Strict';
 const valid=t=>typeof t==='string'&&/^[A-Za-z0-9_.-]{20,3900}$/.test(t);
 function token(req){const t=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(C+'='))?.slice(C.length+1);return valid(t)?t:null}
-async function body(req){if(!req.headers.get('content-type')?.startsWith('application/json')||Number(req.headers.get('content-length')||0)>16384)throw Error('invalid');const raw=await req.text();if(raw.length>16384)throw Error('too large');return JSON.parse(raw)}
+async function body(req){if(!req.headers.get('content-type')?.startsWith('application/json')||Number(req.headers.get('content-length')||0)>16384)throw Error('invalid');const raw=await req.text();if(raw.length>16384)throw Error('too large');const x=JSON.parse(raw);if(!x||typeof x!=='object'||Array.isArray(x))throw Error('invalid');return x}
 class UpstreamError extends Error{constructor(stage,code){super(stage+' '+code);this.stage=stage;this.code=code}}
 const upstreamStage=p=>p.startsWith('/auth/v1/token')?'AUTH-TOKEN':p.startsWith('/auth/v1/health')?'AUTH-HEALTH':p.startsWith('/auth/v1/user')?'AUTH-USER':p.startsWith('/rest/v1/stock_members')?'MEMBER':p.startsWith('/rest/v1/stock_preferences')?'PREFS':'AUTH-OTHER';
 async function supa(env,path,{auth,method='GET',data,prefer}={}){
@@ -20,7 +20,7 @@ async function supa(env,path,{auth,method='GET',data,prefer}={}){
 async function member(env,t){
  if(!t)return null;const u=await supa(env,'/auth/v1/user',{auth:t});
  if([401,403].includes(u.status))return null;if(!u.ok)throw new UpstreamError('AUTH-USER','HTTP-'+u.status);
- const id=u.x?.id;if(!/^[0-9a-f-]{36}$/i.test(id||''))return null;
+ const id=u.x?.id;if(!/^[0-9a-f-]{36}$/i.test(id||'')||!(u.x?.email_confirmed_at||u.x?.confirmed_at))return null;
  const r=await supa(env,'/rest/v1/stock_members?select=role,active&user_id=eq.'+id,{auth:t});if(!r.ok)throw new UpstreamError('MEMBER','HTTP-'+r.status);
  const m=r.x?.[0];return m?.active===true&&['admin','member'].includes(m.role)?{id,email:u.x.email||'',role:m.role}:null;
 }
@@ -34,7 +34,7 @@ export async function handle(req,env){
  if(p==='/v19/api/health'&&m==='GET'){
   const configured=!!(env.SUPABASE_URL&&env.SUPABASE_PUBLISHABLE_KEY);let upstream='NOT-CONFIGURED';
   if(configured)try{const r=await supa(env,'/auth/v1/health');upstream=r.ok?'OK':'HTTP-'+r.status}catch(e){upstream=e instanceof UpstreamError?e.code:'UNKNOWN'}
-  return json({version:'1.9-preview',revision:'1.9.1',configured,upstream});
+  return json({version:'1.9-preview',revision:'1.9.1-private-preview',configured,upstream});
  }
  if(!env.SUPABASE_URL||!env.SUPABASE_PUBLISHABLE_KEY)return json({error:'雲端驗證尚未設定'},503);
  if(p==='/v19/'&&m==='GET')return asset(env,u,'/v19/');
@@ -53,11 +53,11 @@ export async function handle(req,env){
  if(p==='/v19/api/logout'&&m==='POST'){if(t)try{await supa(env,'/auth/v1/logout?scope=local',{auth:t,method:'POST'})}catch{}return json({ok:true},200,{'set-cookie':cookie()})}
  const user=await member(env,t);
  if(!user)return p==='/v19/platform/'?redir('/v19/'):json({error:'請重新登入或聯繫管理員'},401,{'set-cookie':cookie()});
- if(p==='/v19/api/session'&&m==='GET')return json({user});
+ if(p==='/v19/api/session'&&m==='GET')return json({user,admin_management:user.role==='admin'&&!!env.SUPABASE_ADMIN_SECRET});
  if(p==='/v19/api/prefs'&&m==='GET'){const r=await supa(env,'/rest/v1/stock_preferences?select=watchlist,min_lots&user_id=eq.'+user.id,{auth:t});return r.ok?json({prefs:r.x?.[0]||{watchlist:[],min_lots:1000}}):json({error:'設定讀取失敗'},503)}
  if(p==='/v19/api/prefs'&&m==='PUT'){
   let x;try{x=await body(req)}catch{return json({error:'設定格式錯誤'},400)}
-  if(!Array.isArray(x.watchlist)||x.watchlist.length>500||!x.watchlist.every(c=>typeof c==='string'&&/^\d{4,6}$/.test(c))||![1000,5000,10000].includes(x.min_lots))return json({error:'設定格式錯誤'},400);
+  if(!Array.isArray(x.watchlist)||x.watchlist.length>500||!x.watchlist.every(c=>typeof c==='string'&&/^(?:[1-9]\d{3}|00\d{2,4}[A-Z]?)$/.test(c))||![1000,5000,10000].includes(x.min_lots))return json({error:'設定格式錯誤'},400);
   const r=await supa(env,'/rest/v1/stock_preferences?on_conflict=user_id',{auth:t,method:'POST',data:{user_id:user.id,watchlist:[...new Set(x.watchlist)],min_lots:x.min_lots},prefer:'resolution=merge-duplicates,return=minimal'});return r.ok?json({ok:true}):json({error:'設定儲存失敗'},503);
  }
  if(p==='/v19/api/password'&&m==='POST'){
@@ -68,10 +68,49 @@ export async function handle(req,env){
   const r=await supa(env,'/auth/v1/user',{auth:a.x.access_token,method:'PUT',data:{password:x.next}});if(!r.ok)return json({error:'密碼未修改，請聯繫管理員'},400);
   return json({ok:true},200,{'set-cookie':cookie()});
  }
+ if(p.startsWith('/v19/api/admin/')){
+  if(user.role!=='admin')return json({error:'僅管理員可操作'},403);
+  if(!env.SUPABASE_ADMIN_SECRET)return json({error:'管理功能尚未設定伺服器密鑰，請使用會員後台'},503);
+  const adminCall=async(path,method='GET',data,prefer)=>{
+   const secret=env.SUPABASE_ADMIN_SECRET;if(!secret.startsWith('sb_secret_'))throw new UpstreamError('ADMIN','CONFIG');
+   const headers={apikey:secret,accept:'application/json'};if(data!==undefined)headers['content-type']='application/json';if(prefer)headers.prefer=prefer;
+   const u=new URL(path,env.SUPABASE_URL);if(u.protocol!=='https:'||!u.hostname.endsWith('.supabase.co'))throw new UpstreamError('ADMIN','CONFIG');
+   const r=await fetch(u.toString(),{method,headers,body:data===undefined?undefined:JSON.stringify(data),redirect:'error'});let x=null;try{x=await r.json()}catch{}return {ok:r.ok,status:r.status,x};
+  };
+  const memberRows=async()=>{const v=await adminCall('/rest/v1/stock_members?select=user_id,role,active');if(!v.ok||!Array.isArray(v.x))throw new UpstreamError('ADMIN','MEMBERS');return v.x};
+  if(p==='/v19/api/admin/members'&&m==='GET'){
+   const [a,rows]=await Promise.all([adminCall('/auth/v1/admin/users?page=1&per_page=100'),memberRows()]);if(!a.ok||!Array.isArray(a.x?.users))return json({error:'會員清單無法取得'},503);
+   return json({members:a.x.users.map(x=>{const row=rows.find(y=>y.user_id===x.id);return {id:x.id,email:x.email||'',role:row?.role||'未開通',active:row?.active===true,last_sign_in_at:x.last_sign_in_at||null,confirmed:!!x.email_confirmed_at}}),limit:100});
+  }
+  if(m!=='POST')return json({error:'不支援的操作'},405);
+  let x;try{x=await body(req)}catch{return json({error:'格式錯誤'},400)}
+  const pass=v=>typeof v==='string'&&v.length>=12&&v.length<=72&&new TextEncoder().encode(v).length<=72;
+  if(p==='/v19/api/admin/create'){
+   if(typeof x.email!=='string'||!x.email.includes('@')||x.email.length>254||!pass(x.password))return json({error:'請輸入電子郵件及至少12字元、最多72位元組密碼'},400);
+   const a=await adminCall('/auth/v1/admin/users','POST',{email:x.email.trim(),password:x.password,email_confirm:true});
+   const id=a.x?.id??a.x?.user?.id;if(!a.ok||!(/^[0-9a-f-]{36}$/i.test(id||'')))return json({error:'帳號建立失敗，請確認是否已存在'},400);
+   const b=await adminCall('/rest/v1/stock_members','POST',{user_id:id,role:'member',active:true},'return=minimal');
+   return b.ok?json({ok:true}):json({error:'帳號已建立但未開通，請重新整理清單並啟用'},503);
+  }
+  if(typeof x.id!=='string'||!(/^[0-9a-f-]{36}$/i.test(x.id))||x.id===user.id)return json({error:'不得操作自己的管理員帳號'},400);
+  const rows=await memberRows(),target=rows.find(y=>y.user_id===x.id);
+  if(target?.role==='admin')return json({error:'不得修改其他管理員'},403);
+  if(p==='/v19/api/admin/active'){
+   if(typeof x.active!=='boolean')return json({error:'狀態格式錯誤'},400);
+   const a=await adminCall('/rest/v1/stock_members?on_conflict=user_id','POST',{user_id:x.id,role:'member',active:x.active},'resolution=merge-duplicates,return=minimal');
+   return a.ok?json({ok:true}):json({error:'狀態修改失敗'},503);
+  }
+  if(p==='/v19/api/admin/reset'){
+   if(!target||!pass(x.password))return json({error:'請選擇會員並輸入至少12字元、最多72位元組密碼'},400);
+   const a=await adminCall('/auth/v1/admin/users/'+x.id,'PUT',{password:x.password});
+   return a.ok?json({ok:true}):json({error:'密碼重設失敗'},400);
+  }
+  return json({error:'找不到操作'},404);
+ }
  if(p==='/v19/platform/'&&m==='GET'){
   const r=await asset(env,u,'/');if(!r.ok)return json({error:'平台讀取失敗'},503);
   let html=await r.text();if(!html.includes('src="profiles.js?v=1.7"')||!html.includes('StockWorkspace'))return json({error:'平台版本不相容'},503);
-  html=html.replace(/<script defer src="profiles\.js[^"]*"><\/script>/,'<script defer src="/v19/platform/cloud.js"></script>').replace('<body>','<body style="visibility:hidden">').replace('訪客｜帳號','雲端會員｜帳號').replace(/V1\.8(?:\.1)?/g,'V1.9 Preview');
+  html=html.replace(/<script defer src="profiles\.js[^"]*"><\/script>/,'<script defer src="/v19/platform/cloud.js"></script>').replace('<body>','<body style="visibility:hidden">').replace('訪客｜帳號','雲端會員｜帳號').replace('智慧投資分析 V1.8.3','智慧投資分析 V1.9.1 Private').replace('台股研究平台 V1.8.3','台股研究平台 V1.9.1 Private').replace('V1.8.3 · 資料日期','V1.9.1 Private · 資料日期');
   return new Response(html,{headers:{...H,'content-type':'text/html; charset=utf-8'}});
  }
  if(p==='/v19/platform/cloud.js'&&m==='GET')return asset(env,u,'/v19/cloud-workspace.js');
