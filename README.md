@@ -112,3 +112,6 @@ Desktop research terminal with fixed/sticky sidebar, adaptive tablet and mobile 
 
 ### V2.0.1 home portfolio switch
 A–E dashboard selector defaults to E and persists per browser/device via localStorage; opens the selected strategy's detailed portfolio. Comparison shows existing reported equity, cumulative return, drawdown, realized P&L only when complete or provided by E metrics, and closed-trade win rate. Common-period rankings use first and last dates shared by all five equity curves; fewer than two common dates means no rank, display mode never ranks. Existing history, simulation logic, auth and data collection unchanged. No cloud preference/schema changes or notifications added.
+
+### V2.0.2 Premium Gold
+Finalizes user-selected A palette: muted gold official-market label, cool gray-blue update notice. Both desktop and mobile use the same defaults, no query-string preview switch. Retains V2.0.1 portfolio selection/comparison, price red/green semantics, research logic, authentication and data schedules.

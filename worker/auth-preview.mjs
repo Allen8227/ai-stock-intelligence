@@ -35,7 +35,7 @@ export async function handle(req,env){
  if(p==='/v19/api/health'&&m==='GET'){
   const configured=!!(env.SUPABASE_URL&&env.SUPABASE_PUBLISHABLE_KEY);let upstream='NOT-CONFIGURED';
   if(configured)try{const r=await supa(env,'/auth/v1/health');upstream=r.ok?'OK':'HTTP-'+r.status}catch(e){upstream=e instanceof UpstreamError?e.code:'UNKNOWN'}
-  return json({version:'1.9-preview',revision:'2.0.1-portfolio-switch',configured,upstream});
+  return json({version:'1.9-preview',revision:'2.0.2-premium-gold',configured,upstream});
  }
  if(!env.SUPABASE_URL||!env.SUPABASE_PUBLISHABLE_KEY)return json({error:'雲端驗證尚未設定'},503);
  if(p==='/v19/'&&m==='GET')return asset(env,u,'/v19/');
@@ -97,4 +97,4 @@ export async function handle(req,env){
  if(p.startsWith('/v19/platform/')&&m==='GET'){const name=p.slice('/v19/platform/'.length);if(assetNames.has(name))return asset(env,u,'/'+name)}
  return json({error:'找不到頁面'},404);
 }
-export default {async fetch(req,env){try{return await handle(req,env)}catch(e){const code=e instanceof UpstreamError?e.stage+' / '+e.code:'WORKER-INTERNAL';console.error('V2.0.1 private failure',code);return json({error:'雲端驗證暫時無法使用（'+code+'）',code},503)}}};
+export default {async fetch(req,env){try{return await handle(req,env)}catch(e){const code=e instanceof UpstreamError?e.stage+' / '+e.code:'WORKER-INTERNAL';console.error('V2.0.2 private failure',code);return json({error:'雲端驗證暫時無法使用（'+code+'）',code},503)}}};
