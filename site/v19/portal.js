@@ -1,0 +1,9 @@
+'use strict';
+const $=id=>document.getElementById(id),status=s=>$('status').textContent=s;
+async function api(path,method='GET',data){const r=await fetch('/v19/api/'+path,{method,credentials:'same-origin',cache:'no-store',headers:data?{'content-type':'application/json'}:{},body:data?JSON.stringify(data):undefined});let x;try{x=await r.json()}catch{throw Error('測試入口尚未完成部署')}if(!r.ok)throw Error(x.error||'操作失敗');return x}
+function show(user){$('login').hidden=!!user;$('member').hidden=!user;$('admin').hidden=user?.role!=='admin';$('who').textContent=user?user.email+'｜'+(user.role==='admin'?'管理員':'會員'):''}
+$('showPass').onchange=e=>$('password').type=e.target.checked?'text':'password';
+$('loginForm').onsubmit=async e=>{e.preventDefault();$('submit').disabled=true;status('雲端驗證中…');try{const r=await api('login','POST',{email:$('email').value,password:$('password').value});show(r.user);status('登入成功');location.assign('/v19/platform/')}catch(e){status(e.message)}finally{$('password').value='';$('submit').disabled=false}};
+$('logout').onclick=async()=>{try{await api('logout','POST',{});show(null);status('已登出')}catch(e){status(e.message)}};
+$('change').onsubmit=async e=>{e.preventDefault();try{if($('next').value!==$('confirm').value)throw Error('兩次新密碼不同');await api('password','POST',{old:$('old').value,next:$('next').value});show(null);status('密碼已修改，請重新登入')}catch(e){status(e.message)}finally{for(const id of ['old','next','confirm'])$(id).value=''}};
+(async()=>{try{const h=await api('health');if(h.version!=='1.9-preview'||!h.configured)throw Error('雲端尚未啟用');$('submit').disabled=false;status('');try{const r=await api('session');show(r.user)}catch{show(null)}}catch(e){status(e.message);$('submit').disabled=true}})();

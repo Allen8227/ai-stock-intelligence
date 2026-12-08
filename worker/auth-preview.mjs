@@ -1,0 +1,69 @@
+// Opt-in V1.9; public root stays unchanged.
+const C='__Secure-stock_v19', H={'cache-control':'private, no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY'};
+const json=(x,status=200,extra={})=>new Response(JSON.stringify(x),{status,headers:{...H,'content-type':'application/json; charset=utf-8',...extra}});
+const redir=location=>new Response(null,{status:303,headers:{...H,location}});
+const cookie=(token='',age=0)=>C+'='+token+'; Path=/v19/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Strict';
+const valid=t=>typeof t==='string'&&/^[A-Za-z0-9_.-]{20,3900}$/.test(t);
+function token(req){const t=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(C+'='))?.slice(C.length+1);return valid(t)?t:null}
+async function body(req){if(!req.headers.get('content-type')?.startsWith('application/json')||Number(req.headers.get('content-length')||0)>16384)throw Error('invalid');const raw=await req.text();if(raw.length>16384)throw Error('too large');return JSON.parse(raw)}
+async function supa(env,path,{auth,method='GET',data,prefer}={}){
+ const headers={apikey:env.SUPABASE_PUBLISHABLE_KEY,accept:'application/json'};
+ if(auth)headers.authorization='Bearer '+auth;if(data!==undefined)headers['content-type']='application/json';if(prefer)headers.prefer=prefer;
+ const r=await fetch(env.SUPABASE_URL+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),redirect:'error'});let x=null;try{x=await r.json()}catch{}return {ok:r.ok,status:r.status,x};
+}
+async function member(env,t){
+ if(!t)return null;const u=await supa(env,'/auth/v1/user',{auth:t});
+ if([401,403].includes(u.status))return null;if(!u.ok)throw Error('auth unavailable');
+ const id=u.x?.id;if(!/^[0-9a-f-]{36}$/i.test(id||''))return null;
+ const r=await supa(env,'/rest/v1/stock_members?select=role,active&user_id=eq.'+id,{auth:t});if(!r.ok)throw Error('members unavailable');
+ const m=r.x?.[0];return m?.active===true&&['admin','member'].includes(m.role)?{id,email:u.x.email||'',role:m.role}:null;
+}
+const assetNames=new Set(['data.json','research.json','credit.json','risk.json','recommendations.json','ai_portfolio.json','sync.json','selection.js']);
+async function asset(env,url,path){const u=new URL(url);u.pathname=path;u.search='';const r=await env.ASSETS.fetch(new Request(u));const headers=new Headers(r.headers);for(const [k,v] of Object.entries(H))headers.set(k,v);headers.delete('etag');headers.delete('last-modified');return new Response(r.body,{status:r.status,headers})}
+export async function handle(req,env){
+ const u=new URL(req.url),p=u.pathname,m=req.method;
+ if(p!=='/v19'&&!p.startsWith('/v19/'))return env.ASSETS.fetch(req);
+ if(p==='/v19')return redir('/v19/');
+ if(m!=='GET'&&req.headers.get('origin')!==u.origin)return json({error:'請從本網站操作'},403);
+ if(p==='/v19/api/health'&&m==='GET')return json({version:'1.9-preview',configured:!!(env.SUPABASE_URL&&env.SUPABASE_PUBLISHABLE_KEY)});
+ if(!env.SUPABASE_URL||!env.SUPABASE_PUBLISHABLE_KEY)return json({error:'雲端驗證尚未設定'},503);
+ if(p==='/v19/'&&m==='GET')return asset(env,u,'/v19/');
+ if(p==='/v19/portal.js'&&m==='GET')return asset(env,u,'/v19/portal.js');
+ if(p==='/v19/api/login'&&m==='POST'){
+  let x;try{x=await body(req)}catch{return json({error:'登入資料格式錯誤'},400)}
+  if(typeof x.email!=='string'||!x.email.includes('@')||x.email.length>254||typeof x.password!=='string'||!x.password||x.password.length>128)return json({error:'請輸入電子郵件及密碼'},400);
+  const a=await supa(env,'/auth/v1/token?grant_type=password',{method:'POST',data:{email:x.email.trim(),password:x.password}});
+  if(!a.ok||!valid(a.x?.access_token))return json({error:a.status===429?'登入嘗試過多，請稍後再試':'帳號、密碼或會員資格無效'},a.status===429?429:401,{'set-cookie':cookie()});
+  const t=a.x.access_token,user=await member(env,t);if(!user)return json({error:'帳號、密碼或會員資格無效'},403,{'set-cookie':cookie()});
+  return json({user},200,{'set-cookie':cookie(t,Math.min(3600,Math.max(1,Number(a.x.expires_in)||3600)))});
+ }
+ const t=token(req);
+ if(p==='/v19/api/logout'&&m==='POST'){if(t)try{await supa(env,'/auth/v1/logout?scope=local',{auth:t,method:'POST'})}catch{}return json({ok:true},200,{'set-cookie':cookie()})}
+ const user=await member(env,t);
+ if(!user)return p==='/v19/platform/'?redir('/v19/'):json({error:'請重新登入或聯繫管理員'},401,{'set-cookie':cookie()});
+ if(p==='/v19/api/session'&&m==='GET')return json({user});
+ if(p==='/v19/api/prefs'&&m==='GET'){const r=await supa(env,'/rest/v1/stock_preferences?select=watchlist,min_lots&user_id=eq.'+user.id,{auth:t});return r.ok?json({prefs:r.x?.[0]||{watchlist:[],min_lots:1000}}):json({error:'設定讀取失敗'},503)}
+ if(p==='/v19/api/prefs'&&m==='PUT'){
+  let x;try{x=await body(req)}catch{return json({error:'設定格式錯誤'},400)}
+  if(!Array.isArray(x.watchlist)||x.watchlist.length>500||!x.watchlist.every(c=>typeof c==='string'&&/^\d{4,6}$/.test(c))||![1000,5000,10000].includes(x.min_lots))return json({error:'設定格式錯誤'},400);
+  const r=await supa(env,'/rest/v1/stock_preferences?on_conflict=user_id',{auth:t,method:'POST',data:{user_id:user.id,watchlist:[...new Set(x.watchlist)],min_lots:x.min_lots},prefer:'resolution=merge-duplicates,return=minimal'});return r.ok?json({ok:true}):json({error:'設定儲存失敗'},503);
+ }
+ if(p==='/v19/api/password'&&m==='POST'){
+  let x;try{x=await body(req)}catch{return json({error:'密碼格式錯誤'},400)}
+  if(typeof x.old!=='string'||x.old.length>128||typeof x.next!=='string'||x.next.length<12||x.next.length>128||x.old===x.next)return json({error:'新密碼至少12字元且不得相同'},400);
+  const a=await supa(env,'/auth/v1/token?grant_type=password',{method:'POST',data:{email:user.email,password:x.old}});
+  if(!a.ok||a.x?.user?.id!==user.id||!valid(a.x?.access_token))return json({error:'舊密碼驗證失敗'},403);
+  const r=await supa(env,'/auth/v1/user',{auth:a.x.access_token,method:'PUT',data:{password:x.next}});if(!r.ok)return json({error:'密碼未修改，請聯繫管理員'},400);
+  return json({ok:true},200,{'set-cookie':cookie()});
+ }
+ if(p==='/v19/platform/'&&m==='GET'){
+  const r=await asset(env,u,'/');if(!r.ok)return json({error:'平台讀取失敗'},503);
+  let html=await r.text();if(!html.includes('src="profiles.js?v=1.7"')||!html.includes('StockWorkspace'))return json({error:'平台版本不相容'},503);
+  html=html.replace(/<script defer src="profiles\.js[^"]*"><\/script>/,'<script defer src="/v19/platform/cloud.js"></script>').replace('<body>','<body style="visibility:hidden">').replace('訪客｜帳號','雲端會員｜帳號').replace(/V1\.8(?:\.1)?/g,'V1.9 Preview');
+  return new Response(html,{headers:{...H,'content-type':'text/html; charset=utf-8'}});
+ }
+ if(p==='/v19/platform/cloud.js'&&m==='GET')return asset(env,u,'/v19/cloud-workspace.js');
+ if(p.startsWith('/v19/platform/')&&m==='GET'){const name=p.slice('/v19/platform/'.length);if(assetNames.has(name))return asset(env,u,'/'+name)}
+ return json({error:'找不到頁面'},404);
+}
+export default {async fetch(req,env){try{return await handle(req,env)}catch{return json({error:'雲端服務暫時無法使用'},503)}}};
