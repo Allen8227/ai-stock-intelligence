@@ -192,8 +192,8 @@ def process(s,date,rows,inst,mode='live',status=None):
     stocks=[]
     for c,r in rows.items():
         stocks.append(with_history(s,r,inst))
-    ranked=sorted((x for x in stocks if x['code']!='0050' and x['score'] is not None and x['volume']>=100000),key=lambda x:(-x['score'],-(x['vr'] or 0),x['code']))
-    picks={'A':[x for x in ranked if x['score']>=85], 'B':[x for x in ranked if x['breakout'] and x['vr']>=1.2], 'C':sorted([x for x in stocks if x['code']!='0050' and x['market']=='TWSE' and x['volume']>=100000 and x['institution'] is not None and x['institution']/x['volume']>=.10],key=lambda x:(-x['institution']/x['volume'],x['code'])), 'D':[x for x in stocks if x['code']=='0050']}
+    ranked=sorted((x for x in stocks if x['code']!='0050' and x['score'] is not None and x['volume']>=1000000),key=lambda x:(-x['score'],-(x['vr'] or 0),x['code']))
+    picks={'A':[x for x in ranked if x['score']>=85], 'B':[x for x in ranked if x['breakout'] and x['vr']>=1.2], 'C':sorted([x for x in stocks if x['code']!='0050' and x['market']=='TWSE' and x['volume']>=1000000 and x['institution'] is not None and x['institution']/x['volume']>=.10],key=lambda x:(-x['institution']/x['volume'],x['code'])), 'D':[x for x in stocks if x['code']=='0050']}
     for k,a in s['accounts'].items():
         execute(a,rows,date)
         for c,p in a['positions'].items():

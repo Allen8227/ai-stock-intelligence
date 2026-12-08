@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/daily.yml', 'scripts/research.py', 'scripts/credit.py', 'scripts/risk.py', 'scripts/recommendations.js', 'scripts/update.py', 'scripts/sync_status.js', 'scripts/test_sync.js', 'site/selection.js', 'scripts/audit.js']
+    paths: ['.github/workflows/daily.yml', 'scripts/research.py', 'scripts/credit.py', 'scripts/risk.py', 'scripts/recommendations.js', 'scripts/update.py', 'scripts/sync_status.js', 'scripts/test_sync.js', 'scripts/ai_portfolio.js', 'scripts/test_ai_portfolio.js', 'site/selection.js', 'scripts/audit.js']
   schedule:
     - cron: '37 6 * * 1-5'
     - cron: '17 8 * * 1-5'
@@ -76,6 +76,7 @@ jobs:
           node --check site/selection.js
           node scripts/recommendations.js --self-test
           node scripts/test_sync.js
+          node scripts/test_ai_portfolio.js
       - name: Check official attention and disposition lists
         id: risk
         if: steps.plan.outputs.skip != 'true'
@@ -84,6 +85,10 @@ jobs:
         id: recommend
         if: steps.plan.outputs.skip != 'true'
         run: node scripts/recommendations.js
+      - name: Update forward-only AI portfolio
+        id: ai
+        if: steps.plan.outputs.skip != 'true'
+        run: node scripts/ai_portfolio.js
       - name: Run five regression audit suites
         id: audit
         if: steps.plan.outputs.skip != 'true'
@@ -101,14 +106,15 @@ jobs:
           SYNC_RISK: ${{ steps.risk.outcome }}
           SYNC_RECOMMEND: ${{ steps.recommend.outcome }}
           SYNC_AUDIT: ${{ steps.audit.outcome }}
+          SYNC_AI: ${{ steps.ai.outcome }}
         run: |
           if [ "$SYNC_RESULT" != "success" ]; then
-            git restore -- state.json.gz site/data.json site/research.json site/credit.json site/risk.json site/recommendations.json
+            git restore -- state.json.gz site/data.json site/research.json site/credit.json site/risk.json site/recommendations.json site/ai_portfolio.json
           fi
           node scripts/sync_status.js --write
           git config user.name 'stock-intelligence-bot'
           git config user.email 'stock-intelligence-bot@users.noreply.github.com'
-          git add state.json.gz site/data.json site/research.json site/credit.json site/risk.json site/recommendations.json site/sync.json
+          git add state.json.gz site/data.json site/research.json site/credit.json site/risk.json site/recommendations.json site/sync.json site/ai_portfolio.json
           if ! git diff --cached --quiet; then
             git commit -m 'Update daily stock research data'
             git pull --rebase origin main
