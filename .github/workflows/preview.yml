@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/preview.yml', 'site/index.html', 'site/v19/**', 'worker/**', 'wrangler.jsonc', 'scripts/test_auth_preview.mjs', 'scripts/test_layout.py']
+    paths: ['.github/workflows/preview.yml', 'site/index.html', 'site/v19/**', 'worker/**', 'wrangler.jsonc', 'scripts/test_auth_preview.mjs', 'scripts/test_layout.py', 'site/_headers']
 permissions:
   contents: read
   pages: write

@@ -88,3 +88,5 @@ Existing Supabase RLS tables. Email/password, HttpOnly Secure SameSite access co
 
 ### V1.8.2 layout maintenance
 Fixed extra closing div at the fundamentals news header that prematurely closed the shell/main in browsers. All nine views are direct main children. Main top-aligned, portfolio cards precede selected account metrics, one-day charts compact, mobile grids constrained. Rules, formulas and detailed diagnostics consolidated in collapsed system settings, actual data/necessary risk and missing-data notices retained. Browser regression checks both viewport sizes and all nine views; selection/portfolio/data logic unchanged.
+
+- R2 maintenance: visible build label, separate quote refresh and full page reload, no-store for root HTML on Cloudflare static assets. Open tabs must navigate/reload to receive changed HTML; quote polling alone does not update layout.
