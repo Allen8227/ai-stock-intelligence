@@ -219,7 +219,8 @@ def selftest():
     assert '00919' not in market.parse(sample,'TWSE',minimum=1)[1]
     assert '00919' in market.parse(sample,'TWSE',minimum=1,include_funds=True)[1]
     from unittest.mock import patch
-    with patch.object(market,'TW','fixture'),patch(__name__+'.get',return_value=sample):
+    fixture=sample+[dict(sample[1],Code=str(1000+i)) for i in range(300)]
+    with patch.object(market,'TW','fixture'),patch(__name__+'.get',return_value=fixture):
         rows,status=fund_quotes('2026-12-08','twse',{})
         assert status['ok'] and list(rows)==['00919'] and rows['00919']['bars'][0][0]=='2026-12-08'
     r=revenue([{'公司代號':'2330','資料年月':'11511','營業收入-當月營收':'1,000','營業收入-去年同月增減(%)':'12.3'}])
