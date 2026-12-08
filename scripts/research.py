@@ -4,6 +4,7 @@ Independent of trading history. Source failures retain previously verified data 
 import json, re, argparse, csv, io, urllib.request
 from html.parser import HTMLParser
 from update import SITE, get, number, now, date_of, save_json
+import update as market
 TW='https://openapi.twse.com.tw/v1/'
 OT='https://www.tpex.org.tw/openapi/v1/'
 SECTORS={'01':'水泥工業','02':'食品工業','03':'塑膠工業','04':'紡織纖維','05':'電機機械','06':'電器電纜','08':'玻璃陶瓷','09':'造紙工業','10':'鋼鐵工業','11':'橡膠工業','12':'汽車工業','14':'建材營造','15':'航運業','16':'觀光餐旅','17':'金融保險','18':'貿易百貨','19':'綜合','20':'其他','21':'化學工業','22':'生技醫療','23':'油電燃氣','24':'半導體','25':'電腦及週邊設備','26':'光電','27':'通信網路','28':'電子零組件','29':'電子通路','30':'資訊服務','31':'其他電子','32':'文化創意','33':'農業科技','35':'綠能環保','36':'數位雲端','37':'運動休閒','38':'居家生活','80':'管理股票'}
@@ -26,7 +27,7 @@ def master(rows):
         sector=SECTORS.get(raw) if raw.isdigit() else raw
         if not sector: continue
         shares=number(first(r,'已發行普通股數或TDR原股發行股數','已發行普通股數','IssuedShares'))
-        result[c]={'sector':sector,'sector_code':raw,'shares':shares if shares and shares>0 else None,'date':dateval(first(r,'出表日期','Date'))}
+        result[c]={'name':str(first(r,'公司簡稱','公司名稱','CompanyAbbreviation','CompanyName','Name') or '').strip(),'full_name':str(first(r,'公司名稱','CompanyName') or '').strip(),'sector':sector,'sector_code':raw,'shares':shares if shares and shares>0 else None,'date':dateval(first(r,'出表日期','Date'))}
     return result
 def revenue(rows):
     result={}
@@ -124,6 +125,39 @@ def merge_revenue(*datasets):
             if c not in out or v['period']>=out[c]['period']:out[c]=v
     return out
 
+def fund_quotes(date,key,prior):
+    # Separate research-only quote index. Never feed ETFs into trading or selection.
+    name='TWSE' if key=='twse' else 'TPEX'
+    url=market.TW if key=='twse' else market.OT
+    dated=market.dated_twse if key=='twse' else market.dated_tpex
+    previous=prior.get('records',{}).get('search_funds_'+key,{})
+    if not isinstance(previous,dict):previous={}
+    oldstatus=prior.get('status',{}).get('search_funds_'+key,{})
+    if oldstatus.get('ok') is True and oldstatus.get('date')==date and previous:
+        return previous,oldstatus
+    try:
+        try:
+            d,rows=market.parse(get(url),name,include_funds=True)
+            if d!=date:raise ValueError('OpenAPI date mismatch')
+            if not any(re.fullmatch(r'00[0-9]{2,4}[A-Z]?',c) and c!='0050' for c in rows):raise ValueError('Fund coverage absent')
+        except Exception:
+            d,rows=dated(date,include_funds=True)
+        if d!=date:raise ValueError('Fund report date mismatch')
+        out={}
+        for c,row in rows.items():
+            if not re.fullmatch(r'00[0-9]{2,4}[A-Z]?',c) or c=='0050':continue
+            prev=previous.get(c,{})
+            bars={x[0]:x for x in prev.get('bars',[]) if len(x)==6 and x[0]<=date}
+            bars[date]=[date,row['open'],row['high'],row['low'],row['close'],row['volume']]
+            out[c]={**row,'bars':[bars[d] for d in sorted(bars)[-120:]]}
+        if not out:raise ValueError('No validated fund rows')
+        # Keep the last known quote for previously observed funds not in today's rows.
+        # UI always shows its actual quote date; no artificial marks.
+        out={**previous,**out}
+        return out,{'ok':True,'date':date,'count':len(out),'current_count':sum(x.get('date')==date for x in out.values()),'fetched':now().isoformat(timespec='seconds'),'source':url}
+    except Exception as e:
+        return previous,{'ok':False,'date':oldstatus.get('date'),'count':len(previous),'current_count':sum(x.get('date')==date for x in previous.values()),'fetched':oldstatus.get('fetched'),'source':url,'error':str(e)[:180]}
+
 def run():
     path=SITE/'research.json'
     prior=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
@@ -171,11 +205,23 @@ def run():
             if any(extra):
                 st['fetched']=now().isoformat(timespec='seconds')
         print(key,status[key],flush=True)
+    for key in ('twse','tpex'):
+        k='search_funds_'+key
+        records[k],status[k]=fund_quotes(market_date,key,prior)
+        print(k,status[k],flush=True)
     save_json(path,{'version':'1.3','market_date':market_date,'updated':now().isoformat(timespec='seconds'),'records':records,'status':status})
 def selftest():
     m=master([{'公司代號':'2330','產業別':'24','出表日期':'1151207','已發行普通股數或TDR原股發行股數':'1,000'}])
     assert m['2330']['sector']=='半導體' and m['2330']['shares']==1000
     assert not master([{'公司代號':'2330','產業別':'99'}])
+    assert master([{'公司代號':'2330','公司簡稱':'台積電','產業別':'24'}])['2330']['name']=='台積電'
+    sample=[{'Code':'00919','Name':'ETF測試','Date':'20261208','OpeningPrice':'20','HighestPrice':'21','LowestPrice':'19','ClosingPrice':'21','TradeVolume':'100','Change':'1'},{'Code':'2330','Name':'台積電','Date':'20261208','OpeningPrice':'100','HighestPrice':'105','LowestPrice':'99','ClosingPrice':'102','TradeVolume':'100','Change':'2'}]
+    assert '00919' not in market.parse(sample,'TWSE',minimum=1)[1]
+    assert '00919' in market.parse(sample,'TWSE',minimum=1,include_funds=True)[1]
+    from unittest.mock import patch
+    with patch.object(market,'TW','fixture'),patch(__name__+'.get',return_value=sample):
+        rows,status=fund_quotes('2026-12-08','twse',{})
+        assert status['ok'] and list(rows)==['00919'] and rows['00919']['bars'][0][0]=='2026-12-08'
     r=revenue([{'公司代號':'2330','資料年月':'11511','營業收入-當月營收':'1,000','營業收入-去年同月增減(%)':'12.3'}])
     assert r['2330']['period']=='2026-11' and r['2330']['yoy']==12.3
     assert not valuation([{'Code':'2330','Date':'20261208','PEratio':'12'}],'2026-12-07')

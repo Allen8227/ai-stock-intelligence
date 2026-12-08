@@ -23,7 +23,8 @@ function plan(event,d,r,c,k,a,t){
  const date=day(t),n=Number(date.slice(-2));
  const monthlyPending=n<=15&&['revenue_twse','revenue_tpex'].some(k=>{const v=r?.status?.[k];return Number(v?.target_count||0)<Number(v?.count||1)});
  const historyPending=!!c?.history_status&&['inst_twse','inst_tpex'].some(k=>Number(c.history_status[k]?.sessions||0)<20);
- return event==='schedule'&&ready(d,r,c,k,a,t)&&!monthlyPending&&!historyPending
+ const searchPending=['search_funds_twse','search_funds_tpex'].some(k=>r?.status?.[k]?.ok!==true||r.status[k].date!==date);
+ return event==='schedule'&&ready(d,r,c,k,a,t)&&!monthlyPending&&!historyPending&&!searchPending
 }
 function main(){
  const [d,r,c,k,a]=['data.json','research.json','credit.json','risk.json','recommendations.json'].map(read),env=process.env,now=new Date().toISOString();

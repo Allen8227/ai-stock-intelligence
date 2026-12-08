@@ -27,13 +27,13 @@ def get(url):
             with urllib.request.urlopen(req,timeout=30) as f: return json.loads(f.read().decode('utf-8-sig'))
         except Exception as e: err=e; time.sleep(2**i)
     raise RuntimeError(str(err))
-def parse(rows,market,minimum=300):
+def parse(rows,market,minimum=300,include_funds=False):
     if not isinstance(rows,list): raise ValueError('Unexpected response '+market)
     names=('Code','Name','OpeningPrice','HighestPrice','LowestPrice','ClosingPrice','TradeVolume','Change') if market=='TWSE' else ('SecuritiesCompanyCode','CompanyName','Open','High','Low','Close','TradingShares','Change')
     result={}; dates=set()
     for r in rows:
         code=str(r.get(names[0],'')).strip()
-        if not (re.fullmatch(r'[1-9][0-9]{3}',code) or code=='0050'): continue
+        if not (re.fullmatch(r'[1-9][0-9]{3}',code) or code=='0050' or (include_funds and re.fullmatch(r'00[0-9]{2,4}[A-Z]?',code))): continue
         name=str(r.get(names[1],'')).strip(); d=date_of(r.get('Date'))
         op,hi,lo,cl,vol,ch=[number(r.get(k)) for k in names[2:]]
         if not name or any(x is None for x in (op,hi,lo,cl,vol)) or min(op,hi,lo,cl)<=0 or vol<=0 or hi<max(op,cl) or lo>min(op,cl): continue
@@ -41,7 +41,7 @@ def parse(rows,market,minimum=300):
     if len(result)<minimum or len(dates)!=1: raise ValueError(f'{market}: invalid coverage/dates {len(result)} {dates}')
     return dates.pop(),result
 
-def parse_twse_dated(payload,date,minimum=300):
+def parse_twse_dated(payload,date,minimum=300,include_funds=False):
     if payload.get('stat')!='OK' or date_of(payload.get('date',''))!=date:
         raise ValueError('TWSE dated report unavailable or date mismatch')
     mapping={'證券代號':'Code','證券名稱':'Name','開盤價':'OpeningPrice','最高價':'HighestPrice','最低價':'LowestPrice','收盤價':'ClosingPrice','成交股數':'TradeVolume','漲跌價差':'Change'}
@@ -59,11 +59,11 @@ def parse_twse_dated(payload,date,minimum=300):
             row['Change']=(-abs(change) if sign in ('-','−') else abs(change)) if change is not None and sign in ('+','-','−','') else None
             rows.append(row)
         break
-    return parse(rows,'TWSE',minimum=minimum)
+    return parse(rows,'TWSE',minimum=minimum,include_funds=include_funds)
 
-def dated_twse(date):
+def dated_twse(date,include_funds=False):
     url='https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?'+urllib.parse.urlencode({'response':'json','date':date.replace('-',''),'type':'ALLBUT0999'})
-    return parse_twse_dated(get(url),date)
+    return parse_twse_dated(get(url),date,include_funds=include_funds)
 
 def institutions(date):
     url='https://www.twse.com.tw/rwd/zh/fund/T86?'+urllib.parse.urlencode({'response':'json','date':date.replace('-',''),'selectType':'ALLBUT0999'})
@@ -90,7 +90,7 @@ def confirmed_tpex_date(payload,table,expected):
             except ValueError: pass
     return False
 
-def parse_tpex_dated(payload,date,minimum=300):
+def parse_tpex_dated(payload,date,minimum=300,include_funds=False):
     if str(payload.get('stat','')).lower()!='ok': raise ValueError('TPEx historical response status not OK')
     mapping={'代號':'SecuritiesCompanyCode','名稱':'CompanyName','開盤':'Open','最高':'High','最低':'Low','收盤':'Close','成交股數':'TradingShares','漲跌':'Change'}
     for table in payload.get('tables',[]):
@@ -103,12 +103,12 @@ def parse_tpex_dated(payload,date,minimum=300):
             raw=dict(zip(fields,values)); row={v:raw[k] for k,v in mapping.items()}
             row['Date']=date; row['Change']=re.sub(r'<[^>]*>','',str(row['Change'])).strip()
             rows.append(row)
-        return parse(rows,'TPEX',minimum=minimum)
+        return parse(rows,'TPEX',minimum=minimum,include_funds=include_funds)
     raise ValueError('TPEx historical quote table not found')
 
-def dated_tpex(date):
+def dated_tpex(date,include_funds=False):
     url='https://www.tpex.org.tw/www/zh-tw/afterTrading/otc?'+urllib.parse.urlencode({'date':date.replace('-','/'),'type':'EW','response':'json'})
-    return parse_tpex_dated(get(url),date)
+    return parse_tpex_dated(get(url),date,include_funds=include_funds)
 
 def merge_history(s,rows):
     for code,row in rows.items():

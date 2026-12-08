@@ -37,6 +37,7 @@ class LayoutTest(unittest.TestCase):
             self.assertIn('status',m.locations[name])
         self.assertIn('fundamentals',m.locations['newsList'])
         self.assertIn('portfolio',m.locations['acctCards'])
+        self.assertIn('globalSearch',m.locations['globalQuery'])
 
 PROBE=r"""
 <script>
@@ -60,6 +61,21 @@ window.addEventListener('load',()=>{
    }
  }
  if(document.getElementById('methodology').open)throw Error('Rules not collapsed');
+ const exact=searchStocks('２３３０')[0];if(exact?.code!=='2330')throw Error('Exact/fullwidth search');
+ if(searchStocks('臺積電')[0]?.code!=='2330')throw Error('Chinese alias');
+ for(const el of all){
+   go(el.id);document.getElementById('globalOpen').click();document.getElementById('globalQuery').value='2330';renderGlobalSearch();
+   if(!document.getElementById('globalSearch').classList.contains('open')||!document.querySelector('[data-search-code="2330"]'))throw Error('Search availability '+el.id);
+   const bounds=document.querySelector('#globalSearch .modal').getBoundingClientRect();if(bounds.left<0||bounds.right>innerWidth+1)throw Error('Search modal overflow');
+   document.querySelector('[data-search-code="2330"]').click();if(!document.getElementById('detail').classList.contains('open')||!document.getElementById('detailTitle').textContent.includes('2330'))throw Error('Search detail '+el.id);
+   document.getElementById('closeDetail').click();
+ }
+ const originalData=data,originalResearch=research;
+ data={...data,mode:'live'};research={records:{master_twse:{'2330':{sector:'半導體',name:'台積電'},'1111':{sector:'水泥',name:'測試公司'}},search_funds_twse:{'00919':{code:'00919',name:'測試基金',market:'TWSE',date:data.date,close:20,volume:10,pct:1}}}};
+ if(searchStocks('半導體')[0]?.code!=='2330'||searchStocks('測試公司')[0]?.quote!==null||searchStocks('00919','fund')[0]?.code!=='00919')throw Error('Master/fund search');
+ detail('1111');if(!document.getElementById('detailCharts').hidden)throw Error('Missing quote chart');document.getElementById('closeDetail').click();
+ detail('00919');if(!document.getElementById('detailTitle').textContent.includes('00919'))throw Error('Fund detail');document.getElementById('closeDetail').click();
+ data=originalData;research=originalResearch;
  out.textContent='LAYOUT-PASS '+innerWidth+'px 9 views';
  }catch(e){out.textContent='LAYOUT-FAIL '+e.message;}
 });
