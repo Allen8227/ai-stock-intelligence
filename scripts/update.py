@@ -229,18 +229,43 @@ def save_state(s):
     tmp=STATE.with_suffix('.tmp');
     with gzip.open(tmp,'wt',encoding='utf-8') as f: json.dump(s,f,ensure_ascii=False,separators=(',',':'))
     os.replace(tmp,STATE)
+def market_snapshot(url,market,dated,today,try_today=True):
+    try:
+        d,rows=parse(get(url),market)
+    except Exception:
+        if not try_today: raise
+        return dated(today)
+    if try_today and d<today:
+        try:
+            print(f'{market} latest API {d}; trying dated report {today}',flush=True)
+            return dated(today)
+        except Exception as exc:
+            print(f'{market} dated report not ready: {str(exc)[:180]}',flush=True)
+    return d,rows
+
 def live():
     s=initial()
     if STATE.exists():
         with gzip.open(STATE,'rt',encoding='utf-8') as f: s=json.load(f)
-    d1,r1=parse(get(TW),'TWSE'); d2,r2=parse(get(OT),'TPEX')
+    local=now();today=local.date().isoformat()
+    d1,r1=market_snapshot(TW,'TWSE',dated_twse,today,local.weekday()<5)
+    d2,r2=market_snapshot(OT,'TPEX',dated_tpex,today,local.weekday()<5)
     if d1<d2:
         try:
             print(f'TWSE snapshot {d1} older than TPEX {d2}; checking dated official TWSE report')
             d1,r1=dated_twse(d2)
         except Exception as e:
             raise RuntimeError(f'TWSE dated fallback unavailable for {d2}: {e}; no update committed') from e
+    if d2<d1:
+        print(f'TPEX snapshot {d2} older than TWSE {d1}; checking dated official TPEX report')
+        d2,r2=dated_tpex(d1)
     if d1!=d2: raise RuntimeError(f'Market dates differ {d1} / {d2}; no update committed')
+    prior=json.loads((SITE/'data.json').read_text(encoding='utf-8')) if (SITE/'data.json').exists() else {}
+    if prior.get('mode')=='live' and d1<prior.get('date',''):
+        raise RuntimeError('Stale market source; previous published data retained')
+    if prior.get('mode')=='live' and d1<today and d1==prior.get('date') and local.weekday()<5:
+        print('No new validated market date (holiday or delayed source); retaining quote timestamp')
+        return
     if d1>now().date().isoformat(): raise RuntimeError('Future date')
     if d1!=now().date().isoformat() and now().weekday()<5: print(f'NOTICE: market date {d1} differs from local date (holiday or delayed feed)')
     if s['last'] and d1<s['last']: print('Stale source; previous data retained'); return
@@ -251,10 +276,16 @@ def live():
     rows={**r1,**r2}
     hist=backfill(s,d1)
     status={'prices':'兩市場日期一致','institution':ist,**hist}
+    if s['last']!=d1 and not inst and d1==today and (local.hour,local.minute)<(18,17):
+        merge_history(s,rows)
+        status['simulation_pending']=True
+        status['simulation_note']='已更新收盤行情；模擬帳戶仍為上次結算，等待上市法人或18:17後結算'
+        save_json(SITE/'data.json',refresh_snapshot(s,d1,rows,inst,status))
+        print('Published quotes only; simulation state unchanged',d1)
+        return
     if s['last']==d1:
         # Same-day refresh: scores and OHLC only, no orders or trades replayed.
-        if (SITE/'data.json').exists():
-            prior=json.loads((SITE/'data.json').read_text(encoding='utf-8'))
+        if prior.get('date')==d1 and not prior.get('status',{}).get('simulation_pending'):
             rows={r['code']:{k:r[k] for k in ('code','name','market','open','high','low','close','volume','pct','date')} for r in prior['stocks']}
             if not inst: inst={r['code']:r.get('institution') for r in prior['stocks']}; status['institution']='沿用同日已取得法人資料'
         merge_history(s,rows)

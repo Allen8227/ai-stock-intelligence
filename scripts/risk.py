@@ -171,8 +171,10 @@ def run():
     data=json.loads((SITE/'data.json').read_text());date=data['date'];status={};records={}
     calendar=sorted({b[0] for x in data.get('stocks',[]) if x.get('code')=='0050' for b in x.get('bars',[]) if b[0]<=date})[-30:]
     if date not in calendar:calendar=sorted(set(calendar+[date]))[-30:]
-    try:previous=json.loads((SITE/'risk.json').read_text()).get('notice_history',{})
-    except (OSError,ValueError):previous={}
+    try:prior=json.loads((SITE/'risk.json').read_text())
+    except (OSError,ValueError):prior={}
+    previous=prior.get('notice_history',{})
+    same_day=prior if prior.get('date')==date else {}
     history={m:merge_observed(previous.get(m,{}),{},calendar) for m in ('twse','tpex')};history_status={}
     for k,url in SOURCES.items():
         try:
@@ -187,6 +189,10 @@ def run():
                 flags,latest,n,url=report_fetch(k,date)
                 records[k]={**records[k],**flags};status[k]={'ok':True,'date_confirmed':True,'latest_record':latest,'count':len(records[k]),'source':url,'fetched':now().isoformat(timespec='seconds'),'rows':n,'method':'official dated HTML report'}
             except Exception as e:status[k]['fallback_error']=str(e)[:250]
+        if not status[k].get('date_confirmed'):
+            records[k]={**same_day.get('records',{}).get(k,{}),**records[k]}
+            status[k]['count']=len(records[k])
+            if same_day.get('records',{}).get(k):status[k]['retained_flags']=True
         print(k,status[k],flush=True)
     for market in ('twse','tpex'):
         today={c:[date] for c in records.get('notice_'+market,{})};history[market]=merge_observed(history[market],today,calendar)

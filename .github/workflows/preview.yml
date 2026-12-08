@@ -9,7 +9,7 @@ permissions:
   pages: write
   id-token: write
 concurrency:
-  group: stock-intelligence-preview
+  group: stock-intelligence-update
   cancel-in-progress: false
 jobs:
   build:

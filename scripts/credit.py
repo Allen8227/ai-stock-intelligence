@@ -184,7 +184,11 @@ def run():
             status[key]={'ok':True,'date':date,'count':len(records[key]),'source':url,'fetched':now().isoformat(timespec='seconds')}
         except Exception as e:
             records[key]=prior.get('records',{}).get(key,{})
-            status[key]={'ok':False,'date':date if records[key] else None,'count':len(records[key]),'source':url,'fetched':prior.get('status',{}).get(key,{}).get('fetched'),'error':str(e)[:500]}
+            prev=prior.get('status',{}).get(key,{})
+            if records[key] and prev.get('ok') is True and prev.get('date')==date:
+                status[key]={**prev,'retained':True,'retry_error':str(e)[:500]}
+            else:
+                status[key]={'ok':False,'date':date if records[key] else None,'count':len(records[key]),'source':url,'fetched':prev.get('fetched'),'error':str(e)[:500]}
         print(key,status[key],flush=True)
     # Daily snapshots only, retain up to 20 validated sessions per stock, without fake backfill.
     history={};days={}

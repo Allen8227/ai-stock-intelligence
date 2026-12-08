@@ -3,9 +3,16 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/daily.yml', 'scripts/research.py', 'scripts/credit.py', 'scripts/risk.py', 'scripts/recommendations.js', 'site/selection.js', 'scripts/audit.js']
+    paths: ['.github/workflows/daily.yml', 'scripts/research.py', 'scripts/credit.py', 'scripts/risk.py', 'scripts/recommendations.js', 'scripts/update.py', 'scripts/sync_status.js', 'scripts/test_sync.js', 'site/selection.js', 'scripts/audit.js']
   schedule:
-    - cron: '17 10,13 * * 1-5'
+    - cron: '37 6 * * 1-5'
+    - cron: '17 8 * * 1-5'
+    - cron: '37 9 * * 1-5'
+    - cron: '17 10 * * 1-5'
+    - cron: '47 10 * * 1-5'
+    - cron: '17 11 * * 1-5'
+    - cron: '17 12 * * 1-5'
+    - cron: '17 13 * * 1-5'
     - cron: '17 0 * * 2-6'
 permissions:
   contents: write
@@ -19,64 +26,113 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
-      artifact: ${{ steps.artifact.outputs.name }}
+      artifact: ${{ steps.upload.outcome == 'success' && steps.artifact.outputs.name || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
+      - name: Plan sync
+        id: plan
+        env:
+          SYNC_EVENT: ${{ github.event_name }}
+        run: |
+          echo "SYNC_STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+          node scripts/sync_status.js --plan >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
+        if: steps.plan.outputs.skip != 'true'
         with:
           python-version: '3.12'
       - name: Offline tests
+        if: steps.plan.outputs.skip != 'true'
         run: python -m unittest discover -s scripts -p 'test_*.py'
       - name: Validate dashboard JavaScript
+        if: steps.plan.outputs.skip != 'true'
         run: |
           python -c "from pathlib import Path; s=Path('site/index.html').read_text(); Path('/tmp/stock-ui.js').write_text(s.rsplit('<script>',1)[1].split('</script>',1)[0])"
           node --check /tmp/stock-ui.js
       - name: Collect prices and update simulation
-        if: github.event_name != 'push'
+        id: prices
+        if: steps.plan.outputs.skip != 'true'
         run: python scripts/update.py
       - name: Test advanced research parsers
+        if: steps.plan.outputs.skip != 'true'
         run: python scripts/research.py --self-test
       - name: Collect company industry, financial and announcement data
+        id: research
+        if: steps.plan.outputs.skip != 'true'
         run: python scripts/research.py
       - name: Validate credit data parsers
+        if: steps.plan.outputs.skip != 'true'
         run: python scripts/credit.py --self-test
       - name: Collect dated margin and institutional flows
+        id: credit
+        if: steps.plan.outputs.skip != 'true'
         run: python scripts/credit.py
       - name: Validate market risk and recommendation models
+        if: steps.plan.outputs.skip != 'true'
         run: |
           python scripts/risk.py --self-test
           node --check site/selection.js
           node scripts/recommendations.js --self-test
+          node scripts/test_sync.js
       - name: Check official attention and disposition lists
+        id: risk
+        if: steps.plan.outputs.skip != 'true'
         run: python scripts/risk.py
       - name: Record daily recommendations and update outcomes
+        id: recommend
+        if: steps.plan.outputs.skip != 'true'
         run: node scripts/recommendations.js
       - name: Run five regression audit suites
+        id: audit
+        if: steps.plan.outputs.skip != 'true'
         run: node scripts/audit.js
-      - name: Save historical state and website data
+      - name: Save validated data and sync status
+        id: save
+        if: always() && steps.plan.outcome == 'success' && steps.plan.outputs.skip != 'true' && !cancelled()
+        env:
+          SYNC_EVENT: ${{ github.event_name }}
+          SYNC_CRON: ${{ github.event.schedule }}
+          SYNC_RESULT: ${{ job.status }}
+          SYNC_PRICES: ${{ steps.prices.outcome }}
+          SYNC_RESEARCH: ${{ steps.research.outcome }}
+          SYNC_CREDIT: ${{ steps.credit.outcome }}
+          SYNC_RISK: ${{ steps.risk.outcome }}
+          SYNC_RECOMMEND: ${{ steps.recommend.outcome }}
+          SYNC_AUDIT: ${{ steps.audit.outcome }}
         run: |
+          if [ "$SYNC_RESULT" != "success" ]; then
+            git restore -- state.json.gz site/data.json site/research.json site/credit.json site/risk.json site/recommendations.json
+          fi
+          node scripts/sync_status.js --write
           git config user.name 'stock-intelligence-bot'
           git config user.email 'stock-intelligence-bot@users.noreply.github.com'
-          git add state.json.gz site/data.json site/research.json site/credit.json site/risk.json site/recommendations.json
+          git add state.json.gz site/data.json site/research.json site/credit.json site/risk.json site/recommendations.json site/sync.json
           if ! git diff --cached --quiet; then
             git commit -m 'Update daily stock research data'
             git pull --rebase origin main
             git push origin HEAD:main
           fi
       - name: Sync latest published UI
+        id: syncui
+        if: always() && steps.save.outcome == 'success' && !cancelled()
         run: git pull --ff-only origin main
       - uses: actions/configure-pages@v5
+        id: pages
+        if: always() && steps.syncui.outcome == 'success' && !cancelled()
       - id: artifact
+        if: always() && steps.pages.outcome == 'success' && !cancelled()
         run: echo "name=github-pages-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
+        id: upload
+        if: always() && steps.artifact.outcome == 'success' && !cancelled()
         with:
           path: site
           name: ${{ steps.artifact.outputs.name }}
   deploy:
     needs: update
+    if: always() && needs.update.outputs.artifact != '' && !cancelled()
     runs-on: ubuntu-latest
     environment:
       name: github-pages

@@ -65,3 +65,8 @@ Daily risk collector additionally records positive observed notice dates (distin
 - Independent 1,000 / 5,000 / 10,000 lot institutional net-buy threshold on daily strong-stock radar and stock-signal intersection; same-day successful official credit source required, no fallback for this filter. Existing traded-volume floor remains separate. Formal recommendation logic and archive use traded-volume tiers, not the optional radar filter.
 - Local account creation requires password confirmation; local password change requires old password. Public quotes and JSON remain public; no server login or cross-device sync. Existing profiles, watchlists, market history, and archived picks are retained.
 - Institutional CSV and detail show lots rather than shares. V1.7 archive is versioned, not backfilled.
+
+## V1.7.1 (2026-12-08)
+- Eight weekday afternoon/evening attempts (14:37, 16:17, 17:37, 18:17, 18:47, 19:17, 20:17, 21:17 Taiwan time) and Tue–Sat 08:17 retry. Scheduled attempts skip only when today's core data and V1.7 archive are verified and simulation is settled. Manual dispatch still retries. GitHub schedule is best effort.
+- Both markets have dated-report fallback; early quotes before 18:17 without T86 may be published while retaining previous simulation state. Archive waits for simulation settlement. No stale quote replacement; failed workflow restores last committed datasets and publishes a failure manifest if possible. Previously verified same-day credit rows and known risk flags survive failed retries.
+- Dashboard separates quote date, browser retrieval and actual backend collection start/end; Cloudflare deployment is not inferred. UI release V1.7.1 retains V1.7 model and historical archive identity.
