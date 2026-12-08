@@ -1,0 +1,90 @@
+"""Regression: reject escaped views, invalid nesting and viewport layout overflow."""
+import argparse
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+from html.parser import HTMLParser
+
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+SITE=ROOT/'site'
+EXPECTED=['home','scan','chips','industry','fundamentals','archive','portfolio','watch','status']
+VOID=set('area base br col embed hr img input link meta param source track wbr'.split())
+
+class Markup(HTMLParser):
+    def __init__(self):
+        super().__init__();self.stack=[];self.views=[];self.locations={}
+    def handle_starttag(self,tag,attrs):
+        a=dict(attrs);ident=a.get('id')
+        if ident:
+            if ident in self.locations:raise AssertionError('Duplicate id '+ident)
+            self.locations[ident]=[x[1] for x in self.stack]
+        if tag=='section' and 'view' in a.get('class','').split():
+            assert self.stack[-1][0]=='main',f'View {ident} outside main'
+            self.views.append(ident)
+        if tag not in VOID:self.stack.append((tag,ident))
+    def handle_endtag(self,tag):
+        assert self.stack and self.stack[-1][0]==tag, f'Malformed closing tag {tag}: {self.stack[-4:]}'
+        self.stack.pop()
+
+class LayoutTest(unittest.TestCase):
+    def test_structure(self):
+        m=Markup();m.feed((SITE/'index.html').read_text(encoding='utf-8'))
+        self.assertEqual(m.stack,[])
+        self.assertEqual(m.views,EXPECTED)
+        for name in ['syncPanel','syncControl','sourceStatus','recDiagnostics','methodology']:
+            self.assertIn('status',m.locations[name])
+        self.assertIn('fundamentals',m.locations['newsList'])
+        self.assertIn('portfolio',m.locations['acctCards'])
+
+PROBE=r"""
+<script>
+window.addEventListener('load',()=>{
+ const out=document.createElement('pre');out.id='layout-test-result';document.body.append(out);
+ try{
+ const main=document.querySelector('main'),notice=document.getElementById('notice');
+ const all=[...document.querySelectorAll('section.view')];
+ if(all.length!==9||all.some(el=>el.parentElement!==main))throw Error('View nesting');
+ for(const el of all){
+   go(el.id);
+   const visible=all.filter(x=>getComputedStyle(x).display!=='none');
+   if(visible.length!==1||visible[0]!==el)throw Error('Visibility '+el.id);
+   const a=el.getBoundingClientRect(),b=main.getBoundingClientRect(),n=notice.getBoundingClientRect();
+   if(a.width<=0||a.left<b.left-2||a.right>b.right+2||a.top<n.bottom-2||a.top-n.bottom>36)throw Error('Content position '+el.id+' '+JSON.stringify({top:a.top,notice:n.bottom,left:a.left,right:a.right}));
+   if(document.documentElement.scrollWidth>innerWidth+2)throw Error('Horizontal overflow '+el.id+' '+document.documentElement.scrollWidth+'/'+innerWidth);
+   if(el.id!=='status'&&el.querySelector('#syncControl,#methodology,#recDiagnostics'))throw Error('Diagnostic leak '+el.id);
+   if(el.id==='portfolio'){
+     const cards=document.getElementById('acctCards').getBoundingClientRect();
+     if(cards.top-a.top>12||cards.height<=0)throw Error('Portfolio starts with gap');
+   }
+ }
+ if(document.getElementById('methodology').open)throw Error('Rules not collapsed');
+ out.textContent='LAYOUT-PASS '+innerWidth+'px 9 views';
+ }catch(e){out.textContent='LAYOUT-FAIL '+e.message;}
+});
+</script>"""
+
+def browser():
+    chrome=shutil.which('google-chrome') or shutil.which('chromium') or shutil.which('chromium-browser')
+    if not chrome:raise RuntimeError('Chrome/Chromium not installed')
+    with tempfile.TemporaryDirectory() as tmp:
+        d=pathlib.Path(tmp)
+        for name in ('selection.js','profiles.js'):shutil.copy(SITE/name,d/name)
+        src=(SITE/'index.html').read_text(encoding='utf-8')
+        assert '</body>' in src
+        (d/'index.html').write_text(src.replace('</body>',PROBE+'</body>'),encoding='utf-8')
+        for width,height in [(1440,900),(430,844)]:
+            result=subprocess.run([chrome,'--headless','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--allow-file-access-from-files','--no-first-run','--user-data-dir='+str(d/('profile'+str(width))),f'--window-size={width},{height}','--virtual-time-budget=4000','--dump-dom',(d/'index.html').as_uri()],capture_output=True,text=True,timeout=45)
+            import re,html
+            match=re.search(r'<pre id="layout-test-result">([^<]*)</pre>',result.stdout)
+            msg=html.unescape(match.group(1)) if match else 'No browser result: '+result.stderr[-600:]
+            print(msg,flush=True)
+            assert result.returncode==0 and msg.startswith('LAYOUT-PASS'),msg
+            actual=int(msg.split()[1][:-2]);assert (actual>1050 if width>1000 else actual<700),msg
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser();parser.add_argument('--browser',action='store_true');args=parser.parse_args()
+    result=unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(LayoutTest))
+    if not result.wasSuccessful():raise SystemExit(1)
+    if args.browser:browser()
