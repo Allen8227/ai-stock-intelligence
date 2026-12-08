@@ -34,7 +34,7 @@ export async function handle(req,env){
  if(p==='/v19/api/health'&&m==='GET'){
   const configured=!!(env.SUPABASE_URL&&env.SUPABASE_PUBLISHABLE_KEY);let upstream='NOT-CONFIGURED';
   if(configured)try{const r=await supa(env,'/auth/v1/health');upstream=r.ok?'OK':'HTTP-'+r.status}catch(e){upstream=e instanceof UpstreamError?e.code:'UNKNOWN'}
-  return json({version:'1.9-preview',revision:'1.9.1-private-preview',configured,upstream});
+  return json({version:'1.9-preview',revision:'1.9.2-member-center',configured,upstream});
  }
  if(!env.SUPABASE_URL||!env.SUPABASE_PUBLISHABLE_KEY)return json({error:'雲端驗證尚未設定'},503);
  if(p==='/v19/'&&m==='GET')return asset(env,u,'/v19/');
@@ -53,7 +53,7 @@ export async function handle(req,env){
  if(p==='/v19/api/logout'&&m==='POST'){if(t)try{await supa(env,'/auth/v1/logout?scope=local',{auth:t,method:'POST'})}catch{}return json({ok:true},200,{'set-cookie':cookie()})}
  const user=await member(env,t);
  if(!user)return p==='/v19/platform/'?redir('/v19/'):json({error:'請重新登入或聯繫管理員'},401,{'set-cookie':cookie()});
- if(p==='/v19/api/session'&&m==='GET')return json({user,admin_management:user.role==='admin'&&!!env.SUPABASE_ADMIN_SECRET});
+ if(p==='/v19/api/session'&&m==='GET')return json({user,admin_management:user.role==='admin'&&typeof env.SUPABASE_ADMIN_SECRET==='string'&&env.SUPABASE_ADMIN_SECRET.startsWith('sb_secret_')});
  if(p==='/v19/api/prefs'&&m==='GET'){const r=await supa(env,'/rest/v1/stock_preferences?select=watchlist,min_lots&user_id=eq.'+user.id,{auth:t});return r.ok?json({prefs:r.x?.[0]||{watchlist:[],min_lots:1000}}):json({error:'設定讀取失敗'},503)}
  if(p==='/v19/api/prefs'&&m==='PUT'){
   let x;try{x=await body(req)}catch{return json({error:'設定格式錯誤'},400)}
@@ -73,7 +73,7 @@ export async function handle(req,env){
   if(!env.SUPABASE_ADMIN_SECRET)return json({error:'管理功能尚未設定伺服器密鑰，請使用會員後台'},503);
   const adminCall=async(path,method='GET',data,prefer)=>{
    const secret=env.SUPABASE_ADMIN_SECRET;if(!secret.startsWith('sb_secret_'))throw new UpstreamError('ADMIN','CONFIG');
-   const headers={apikey:secret,accept:'application/json'};if(data!==undefined)headers['content-type']='application/json';if(prefer)headers.prefer=prefer;
+   const headers={apikey:secret,accept:'application/json','user-agent':'AI-Stock-Intelligence-Worker/1.9.2'};if(data!==undefined)headers['content-type']='application/json';if(prefer)headers.prefer=prefer;
    const u=new URL(path,env.SUPABASE_URL);if(u.protocol!=='https:'||!u.hostname.endsWith('.supabase.co'))throw new UpstreamError('ADMIN','CONFIG');
    const r=await fetch(u.toString(),{method,headers,body:data===undefined?undefined:JSON.stringify(data),redirect:'error'});let x=null;try{x=await r.json()}catch{}return {ok:r.ok,status:r.status,x};
   };
@@ -111,8 +111,11 @@ export async function handle(req,env){
   const r=await asset(env,u,'/');if(!r.ok)return json({error:'平台讀取失敗'},503);
   let html=await r.text();if(!html.includes('src="profiles.js?v=1.7"')||!html.includes('StockWorkspace'))return json({error:'平台版本不相容'},503);
   html=html.replace(/<script defer src="profiles\.js[^"]*"><\/script>/,'<script defer src="/v19/platform/cloud.js"></script>').replace('<body>','<body style="visibility:hidden">').replace('訪客｜帳號','雲端會員｜帳號').replace('智慧投資分析 V1.8.3','智慧投資分析 V1.9.1 Private').replace('台股研究平台 V1.8.3','台股研究平台 V1.9.1 Private').replace('V1.8.3 · 資料日期','V1.9.1 Private · 資料日期');
+  if(user.role==='admin')html=html.replace('</head>','<script defer src="/v19/platform/admin.js"></script></head>');
+  html=html.replaceAll('V1.9.1 Private','V1.9.2 Private');
   return new Response(html,{headers:{...H,'content-type':'text/html; charset=utf-8'}});
  }
+ if(p==='/v19/platform/admin.js'&&m==='GET')return user.role==='admin'?asset(env,u,'/v19/admin-center.js'):json({error:'僅管理員可操作'},403);
  if(p==='/v19/platform/cloud.js'&&m==='GET')return asset(env,u,'/v19/cloud-workspace.js');
  if(p.startsWith('/v19/platform/')&&m==='GET'){const name=p.slice('/v19/platform/'.length);if(assetNames.has(name))return asset(env,u,'/'+name)}
  return json({error:'找不到頁面'},404);
