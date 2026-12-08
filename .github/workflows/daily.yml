@@ -16,8 +16,6 @@ on:
     - cron: '17 0 * * 2-6'
 permissions:
   contents: write
-  pages: write
-  id-token: write
 concurrency:
   group: stock-intelligence-update
   cancel-in-progress: false
@@ -25,8 +23,6 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    outputs:
-      artifact: ${{ steps.upload.outcome == 'success' && steps.artifact.outputs.name || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -120,34 +116,3 @@ jobs:
             git pull --rebase origin main
             git push origin HEAD:main
           fi
-      - name: Sync latest published UI
-        id: syncui
-        if: always() && steps.save.outcome == 'success' && !cancelled()
-        run: git pull --ff-only origin main
-      - uses: actions/configure-pages@v5
-        id: pages
-        if: always() && steps.syncui.outcome == 'success' && !cancelled()
-      - id: artifact
-        if: always() && steps.pages.outcome == 'success' && !cancelled()
-        run: echo "name=github-pages-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-pages-artifact@v3
-        id: upload
-        if: always() && steps.artifact.outcome == 'success' && !cancelled()
-        with:
-          path: site
-          name: ${{ steps.artifact.outputs.name }}
-  deploy:
-    needs: update
-    if: always() && needs.update.outputs.artifact != '' && !cancelled()
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Allow uploaded artifact metadata to settle
-        run: sleep 15
-      - name: Deploy website
-        id: deployment
-        uses: actions/deploy-pages@v4
-        with:
-          artifact_name: ${{ needs.update.outputs.artifact }}

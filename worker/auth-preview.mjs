@@ -1,4 +1,4 @@
-// Opt-in V1.9; public root stays unchanged.
+// V1.9.3: mandatory server-side authentication for all research assets.
 const C='__Secure-stock_v19', H={'cache-control':'private, no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY'};
 const json=(x,status=200,extra={})=>new Response(JSON.stringify(x),{status,headers:{...H,'content-type':'application/json; charset=utf-8',...extra}});
 const redir=location=>new Response(null,{status:303,headers:{...H,location}});
@@ -28,13 +28,14 @@ const assetNames=new Set(['data.json','research.json','credit.json','risk.json',
 async function asset(env,url,path){const u=new URL(url);u.pathname=path;u.search='';const r=await env.ASSETS.fetch(new Request(u));const headers=new Headers(r.headers);for(const [k,v] of Object.entries(H))headers.set(k,v);headers.delete('etag');headers.delete('last-modified');return new Response(r.body,{status:r.status,headers})}
 export async function handle(req,env){
  const u=new URL(req.url),p=u.pathname,m=req.method;
- if(p!=='/v19'&&!p.startsWith('/v19/'))return env.ASSETS.fetch(req);
- if(p==='/v19')return redir('/v19/');
+ if((p==='/'||p==='/index.html')&&(m==='GET'||m==='HEAD'))return redir('/v19/platform/');
+ if(p==='/v19'&&(m==='GET'||m==='HEAD'))return redir('/v19/');
+ if(!p.startsWith('/v19/'))return json({error:'請透過會員入口登入'},401);
  if(m!=='GET'&&req.headers.get('origin')!==u.origin)return json({error:'請從本網站操作'},403);
  if(p==='/v19/api/health'&&m==='GET'){
   const configured=!!(env.SUPABASE_URL&&env.SUPABASE_PUBLISHABLE_KEY);let upstream='NOT-CONFIGURED';
   if(configured)try{const r=await supa(env,'/auth/v1/health');upstream=r.ok?'OK':'HTTP-'+r.status}catch(e){upstream=e instanceof UpstreamError?e.code:'UNKNOWN'}
-  return json({version:'1.9-preview',revision:'1.9.2-member-center',configured,upstream});
+  return json({version:'1.9-preview',revision:'1.9.3-private-required',configured,upstream});
  }
  if(!env.SUPABASE_URL||!env.SUPABASE_PUBLISHABLE_KEY)return json({error:'雲端驗證尚未設定'},503);
  if(p==='/v19/'&&m==='GET')return asset(env,u,'/v19/');
@@ -112,7 +113,7 @@ export async function handle(req,env){
   let html=await r.text();if(!html.includes('src="profiles.js?v=1.7"')||!html.includes('StockWorkspace'))return json({error:'平台版本不相容'},503);
   html=html.replace(/<script defer src="profiles\.js[^"]*"><\/script>/,'<script defer src="/v19/platform/cloud.js"></script>').replace('<body>','<body style="visibility:hidden">').replace('訪客｜帳號','雲端會員｜帳號').replace('智慧投資分析 V1.8.3','智慧投資分析 V1.9.1 Private').replace('台股研究平台 V1.8.3','台股研究平台 V1.9.1 Private').replace('V1.8.3 · 資料日期','V1.9.1 Private · 資料日期');
   if(user.role==='admin')html=html.replace('</head>','<script defer src="/v19/platform/admin.js"></script></head>');
-  html=html.replaceAll('V1.9.1 Private','V1.9.2 Private');
+  html=html.replaceAll('V1.9.1 Private','V1.9.3 Private');
   return new Response(html,{headers:{...H,'content-type':'text/html; charset=utf-8'}});
  }
  if(p==='/v19/platform/admin.js'&&m==='GET')return user.role==='admin'?asset(env,u,'/v19/admin-center.js'):json({error:'僅管理員可操作'},403);
@@ -120,4 +121,4 @@ export async function handle(req,env){
  if(p.startsWith('/v19/platform/')&&m==='GET'){const name=p.slice('/v19/platform/'.length);if(assetNames.has(name))return asset(env,u,'/'+name)}
  return json({error:'找不到頁面'},404);
 }
-export default {async fetch(req,env){try{return await handle(req,env)}catch(e){const code=e instanceof UpstreamError?e.stage+' / '+e.code:'WORKER-INTERNAL';console.error('V1.9.1 preview failure',code);return json({error:'雲端驗證暫時無法使用（'+code+'）',code},503)}}};
+export default {async fetch(req,env){try{return await handle(req,env)}catch(e){const code=e instanceof UpstreamError?e.stage+' / '+e.code:'WORKER-INTERNAL';console.error('V1.9.3 private failure',code);return json({error:'雲端驗證暫時無法使用（'+code+'）',code},503)}}};

@@ -1,9 +1,9 @@
-name: Publish preview website
+name: Verify private website and retire public Pages
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/preview.yml', 'site/index.html', 'site/v19/**', 'worker/**', 'wrangler.jsonc', 'scripts/test_auth_preview.mjs', 'scripts/test_layout.py', 'site/_headers']
+    paths: ['.github/workflows/preview.yml', 'site/index.html', 'site/v19/**', 'worker/**', 'wrangler.jsonc', 'scripts/test_auth_preview.mjs', 'scripts/test_layout.py', 'site/_headers', 'pages-retired/**']
 permissions:
   contents: read
   pages: write
@@ -20,19 +20,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Test V1.9 preview access control
+      - name: Test mandatory authentication and admin permissions
         run: node scripts/test_auth_preview.mjs
       - name: Verify nine-page desktop and mobile browser layout
         run: python scripts/test_layout.py --browser
       - uses: actions/configure-pages@v5
+        if: ${{ !github.event.repository.private }}
       - id: artifact
+        if: ${{ !github.event.repository.private }}
         run: echo "name=github-pages-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
+        if: ${{ !github.event.repository.private }}
         with:
-          path: site
+          path: pages-retired
           name: ${{ steps.artifact.outputs.name }}
   publish:
     needs: build
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages

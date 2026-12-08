@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id),status=s=>$('status').textContent=s;
-async function api(path,method='GET',data){const r=await fetch('/v19/api/'+path,{method,credentials:'same-origin',cache:'no-store',headers:data?{'content-type':'application/json'}:{},body:data?JSON.stringify(data):undefined});let x;try{x=await r.json()}catch{throw Error('測試入口尚未完成部署')}if(!r.ok)throw Error(x.error||'操作失敗');return x}
+async function api(path,method='GET',data){const r=await fetch('/v19/api/'+path,{method,credentials:'same-origin',cache:'no-store',headers:data?{'content-type':'application/json'}:{},body:data?JSON.stringify(data):undefined});let x;try{x=await r.json()}catch{throw Error('會員入口尚未完成部署')}if(!r.ok)throw Error(x.error||'操作失敗');return x}
 function show(user,manage=false){$('login').hidden=!!user;$('member').hidden=!user;$('admin').hidden=user?.role!=='admin';$('adminPanel').hidden=user?.role!=='admin'||!manage;$('who').textContent=user?user.email+'｜'+(user.role==='admin'?'管理員':'會員'):''}
 $('showPass').onchange=e=>$('password').type=e.target.checked?'text':'password';
 $('loginForm').onsubmit=async e=>{e.preventDefault();$('submit').disabled=true;status('雲端驗證中…');try{const r=await api('login','POST',{email:$('email').value,password:$('password').value});show(r.user);status('登入成功');location.assign('/v19/platform/')}catch(e){status(e.message)}finally{$('password').value='';$('submit').disabled=false}};

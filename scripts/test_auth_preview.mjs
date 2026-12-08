@@ -18,13 +18,23 @@ globalThis.fetch=async(url,options)=>{
  if(url.includes('/logout'))return new Response(null,{status:204});return new Response(null,{status:404});
 };
 const req=(p,method='GET',data,auth=false,origin=base)=>new Request(base+p,{method,headers:{...(auth?{cookie:'__Secure-stock_v19='+token}:{}),...(method!=='GET'?{origin,'content-type':'application/json'}:{})},body:data?JSON.stringify(data):undefined});
-assert.equal((await handle(req('/'),env)).status,200);
+const root=await handle(req('/'),env);assert.equal(root.status,303);assert.equal(root.headers.get('location'),'/v19/platform/');
+assert.equal((await handle(req('/index.html'),env)).status,303);
+for(const path of ['/data.json','/research.json','/credit.json','/risk.json','/recommendations.json','/ai_portfolio.json','/sync.json','/selection.js','/profiles.js','/v19/cloud-workspace.js','/v19/admin-center.js','/v19/platform/%2e%2e/data.json','/v19/platform/data.json?direct=1','/v19/index.html','/v19/api/admin/members']){
+ const res=await handle(req(path),env);assert.equal(res.status,401,path);assert(!((await res.text()).includes('StockWorkspace')),path);
+}
+for(const path of ['/data.json','/index.html','/selection.js','/v19/cloud-workspace.js','/v19/platform/unknown.js']){
+ const res=await handle(req(path,'GET',null,true),env);assert([303,401,404].includes(res.status),path);
+}
+assert.equal((await handle(req('/v19/'),env)).status,200);
+assert.equal((await handle(req('/v19/portal.js'),env)).status,200);
 const health=await handle(req('/v19/api/health'),env);assert.equal(health.status,200);assert.equal((await health.json()).upstream,'OK');
 assert.equal((await handle(req('/v19/platform/'),env)).status,303);
 assert.equal((await handle(req('/v19/platform/data.json'),env)).status,401);
 assert.equal((await handle(req('/v19/api/prefs','PUT',{watchlist:['2330'],min_lots:1000},true,'https://evil.example'),env)).status,403);
 const login=await handle(req('/v19/api/login','POST',{email:'test@example.com',password:'example'}),env);assert.equal(login.status,200);assert(login.headers.get('set-cookie').includes('HttpOnly'));assert(!(await login.text()).includes(token));
 const page=await handle(req('/v19/platform/','GET',null,true),env);assert.equal(page.status,200);assert((await page.text()).includes('/v19/platform/cloud.js'));
+for(const path of ['/v19/platform/data.json','/v19/platform/research.json','/v19/platform/selection.js']){const res=await handle(req(path,'GET',null,true),env);assert.equal(res.status,200);assert(res.headers.get('cache-control').includes('no-store'));}
 assert.equal((await handle(req('/v19/api/prefs','PUT',{watchlist:['2330'],min_lots:5000,user_id:'another'},true),env)).status,200);assert.equal(preference.user_id,uid);
 assert.equal((await handle(req('/v19/api/prefs','PUT',{watchlist:['bad'],min_lots:5},true),env)).status,400);
 assert.equal((await handle(req('/v19/api/admin/members','GET',null,true),env)).status,403);
@@ -42,4 +52,4 @@ active=false;assert.equal((await handle(req('/v19/api/session','GET',null,true),
 assert.equal((await handle(req('/v19/api/login','POST',{email:'test@example.com',password:'example'}),env)).status,403);
 globalThis.fetch=async()=>{throw Error('connection failed')};
 const failed=await handle(req('/v19/api/health'),env);assert.equal((await failed.json()).upstream,'NETWORK');
-console.log('V1.9.1 preview access and health fixtures passed');
+console.log('V1.9.3 mandatory authentication, protected assets, admin permissions and health fixtures passed');
