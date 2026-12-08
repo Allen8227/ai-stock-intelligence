@@ -92,6 +92,15 @@ window.addEventListener('load',()=>{
  if(document.querySelectorAll('#strategyCompareTable tbody tr').length!==5)throw Error('Comparison row count');
  go('home');document.getElementById('briefOpen').click();if(recommendMode!=='formal')throw Error('Brief routing');
  window.scrollTo(0,0);
+
+ const status=document.getElementById('notice'),mode=document.getElementById('mode');
+ status.classList.add('live');mode.classList.add('live');
+ const before=getComputedStyle(mode).backgroundColor;
+ document.documentElement.dataset.palette='gold';if(getComputedStyle(mode).backgroundColor!=='rgb(244, 241, 232)')throw Error('Gold palette');
+ document.documentElement.dataset.palette='slate';if(getComputedStyle(mode).backgroundColor!=='rgb(35, 51, 71)')throw Error('Slate palette');
+ if(getComputedStyle(document.querySelector('.palettePreview')).display==='none')throw Error('Preview control');
+ delete document.documentElement.dataset.palette;if(getComputedStyle(mode).backgroundColor!==before||getComputedStyle(document.querySelector('.palettePreview')).display!=='none')throw Error('Default palette changed');
+ render();
  const exact=searchStocks('２３３０')[0];if(exact?.code!=='2330')throw Error('Exact/fullwidth search');
  if(searchStocks('臺積電')[0]?.code!=='2330')throw Error('Chinese alias');
  for(const el of all){
