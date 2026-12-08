@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {handle} from '../worker/auth-preview.mjs';
-const base='https://test.example',uid='11111111-1111-1111-1111-111111111111',token='fake.test.token.012345678901234567890',env={SUPABASE_URL:'https://supa.example',SUPABASE_PUBLISHABLE_KEY:'fake',ASSETS:{fetch:async req=>new Response(new URL(req.url).pathname==='/'?'<html><head></head><body><script defer src="profiles.js?v=1.7"></script>StockWorkspace</body></html>':'asset')}};
+const base='https://test.example',uid='11111111-1111-1111-1111-111111111111',token='fake.test.token.012345678901234567890',env={SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_PUBLISHABLE_KEY:'fake',ASSETS:{fetch:async req=>new Response(new URL(req.url).pathname==='/'?'<html><head></head><body><script defer src="profiles.js?v=1.7"></script>StockWorkspace</body></html>':'asset')}};
 let active=true,preference;
 globalThis.fetch=async(url,options)=>{
  if(url.includes('/auth/v1/health'))return Response.json({status:'ok'});
