@@ -87,7 +87,7 @@ export async function handle(req,env){
  }
  if(p==='/v19/platform/'&&m==='GET'){
   const r=await asset(env,u,'/');if(!r.ok)return json({error:'平台讀取失敗'},503);
-  let html=await r.text();if(!html.includes('src="profiles.js?v=1.7"')||!html.includes('StockWorkspace'))return json({error:'平台版本不相容'},503);
+  let html=await r.text();if(!html.includes('src="profiles.js?v=1.7"')||!html.includes('StockWorkspace'))return json({error:'平台暫時無法使用'},503);
   html=html.replace(/<script defer src="profiles\.js[^"]*"><\/script>/,'<script defer src="/v19/platform/cloud.js"></script>').replace('<body>','<body style="visibility:hidden">').replace('本機自選清單','雲端會員自選清單').replace('帳號為瀏覽器本機工作區，不是伺服器登入或網站存取權限。','本正式網站採伺服器端會員登入驗證。').replace('自選股為本機保存；公開頁面只應包含公開行情及虛擬帳戶。','自選股與成交門檻依會員同步；模擬策略為共用研究帳戶，不執行真實交易。');
   if(user.role==='admin')html=html.replace('</head>','<script defer src="/v19/platform/admin.js"></script></head>');
   return new Response(html,{headers:{...H,'content-type':'text/html; charset=utf-8'}});
