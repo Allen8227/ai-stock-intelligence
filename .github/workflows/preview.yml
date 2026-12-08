@@ -1,46 +1,21 @@
-name: Publish preview website
+name: Verify private website
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-    paths: ['.github/workflows/preview.yml', 'site/index.html', 'site/v19/**', 'worker/**', 'wrangler.jsonc', 'scripts/test_auth_preview.mjs', 'scripts/test_layout.py', 'site/_headers']
+    branches: [main, v1.9-private]
+    paths: ['.github/workflows/preview.yml', 'site/index.html', 'site/profiles.js', 'site/selection.js', 'worker/**', 'wrangler.jsonc', 'scripts/test_private_access.mjs', 'scripts/test_layout.py', 'site/_headers']
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
-  group: stock-intelligence-update
-  cancel-in-progress: false
+  group: stock-private-check-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  build:
+  verify:
     runs-on: ubuntu-latest
-    outputs:
-      artifact: ${{ steps.artifact.outputs.name }}
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
-      - name: Test V1.9 preview access control
-        run: node scripts/test_auth_preview.mjs
+      - name: Verify private access fail-closed behavior
+        run: node scripts/test_private_access.mjs
       - name: Verify nine-page desktop and mobile browser layout
         run: python scripts/test_layout.py --browser
-      - uses: actions/configure-pages@v5
-      - id: artifact
-        run: echo "name=github-pages-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-          name: ${{ steps.artifact.outputs.name }}
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Allow uploaded artifact metadata to settle
-        run: sleep 15
-      - uses: actions/deploy-pages@v4
-        id: deployment
-        with:
-          artifact_name: ${{ needs.build.outputs.artifact }}

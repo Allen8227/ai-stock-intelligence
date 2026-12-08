@@ -5,14 +5,7 @@
   "assets": {
     "directory": "./site",
     "binding": "ASSETS",
-    "run_worker_first": [
-      "/v19",
-      "/v19/*"
-    ]
+    "run_worker_first": true
   },
-  "main": "./worker/auth-preview.mjs",
-  "vars": {
-    "SUPABASE_URL": "https://cpfgypazsjofckjqfcgg.supabase.co",
-    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_DzlkIyffaM7XKITBkh5ZpA_6tz3QkyW"
-  }
+  "main": "./worker/private.mjs"
 }
