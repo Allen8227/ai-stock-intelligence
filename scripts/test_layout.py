@@ -111,14 +111,19 @@ window.addEventListener('load',()=>{
  // Exact floor tests exercise DOM onchange handlers, not just pure model functions.
  const savedData=data,savedCredit=credit,savedMin=minLots,savedInst=instLots;
  go('scan');$('signal').value='';$('query').value='';$('market').value='';
- const fixtureRows=[999999,1000000,5000000,10000000].flatMap((volume,i)=>[null,-1000000,999999,1000000,5000000,10000000].map((institution,j)=>({...savedData.stocks[0],code:String(8000+i*10+j),market:'TWSE',volume,institution,pct:5,signal:'強勢訊號'})));
+ const instTiers=[1000,2000,3000,5000,7500,10000,15000,20000,30000];
+ for(const id of ['scanInstLots','radarInstLots'])if([...$(id).options].map(o=>Number(o.value)).join(',')!==instTiers.join(','))throw Error('Institution dropdown tiers '+id);
+ const fixtureRows=[999999,1000000,5000000,10000000].flatMap((volume,i)=>[null,-1000000,...instTiers.flatMap(n=>[n*1000-1,n*1000])].map((institution,j)=>({...savedData.stocks[0],code:String(8000+i*100+j),market:'TWSE',volume,institution,pct:5,signal:'強勢訊號'})));
  data={...savedData,mode:'demo',stocks:fixtureRows};credit=null;selectionCache=null;
- for(const v of [1000,5000,10000])for(const n of [1000,5000,10000]){
+ for(const v of [1000,5000,10000])for(const n of instTiers){
    $('scanMinLots').value=String(v);$('scanMinLots').dispatchEvent(new Event('change',{bubbles:true}));
    $('scanInstLots').value=String(n);$('scanInstLots').dispatchEvent(new Event('change',{bubbles:true}));
    const expected=fixtureRows.filter(r=>r.volume>=v*1000&&Number.isFinite(r.institution)&&r.institution>=n*1000).map(r=>r.code).sort().join(',');
    if(filter().map(r=>r.code).sort().join(',')!==expected||$('radarMinLots').value!==String(v)||$('radarInstLots').value!==String(n))throw Error('Volume/institution controls '+v+'/'+n);
  }
+ go('home');$('radarPrice').click();$('radarInstLots').value='7500';$('radarInstLots').dispatchEvent(new Event('change',{bubbles:true}));
+ if(radarMode!=='inst'||$('scanInstLots').value!=='7500'||!$('radarInst').classList.contains('active'))throw Error('Radar threshold must activate institution mode');
+ window.StockWorkspace.applyCloudPrefs({watchlist:[...watch],min_lots:5000});if(instLots!==7500)throw Error('Member preferences reset institution tier');
  data=savedData;credit=savedCredit;selectionCache=null;setMinLots(savedMin);setInstLots(savedInst);
  // Deterministic synthetic OHLC fixture; no actual recommendation/portfolio history changed.
  const sourceRow=data.stocks.find(r=>r.code==='2330'),bars=Array.from({length:60},(_,i)=>[new Date(Date.UTC(2026,7,1+i)).toISOString().slice(0,10),100+i,102+i,98+i,101+i,1000000+i*1000]);
@@ -140,7 +145,7 @@ window.addEventListener('load',()=>{
  detail('1111');if(!document.getElementById('detailCharts').hidden)throw Error('Missing quote chart');document.getElementById('closeDetail').click();
  detail('00919');if(!document.getElementById('detailTitle').textContent.includes('00919'))throw Error('Fund detail');document.getElementById('closeDetail').click();
  data=originalData;research=originalResearch;
- out.textContent='LAYOUT-PASS '+innerWidth+'px '+innerHeight+'px 9 views, 9 threshold combinations, touch cursor/pinch';
+ out.textContent='LAYOUT-PASS '+innerWidth+'px '+innerHeight+'px 9 views, 27 threshold combinations, touch cursor/pinch';
  }catch(e){out.textContent='LAYOUT-FAIL '+e.message;}
  if(window.parent!==window)window.parent.postMessage({kind:'stock-layout-result',text:out.textContent},'*');
 });

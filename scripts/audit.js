@@ -46,16 +46,17 @@ suite('dashboard syntax, IDs and interactions (DOM harness, not visual browser)'
  elements.get('sort').value='score';elements.get('chipSort').value='buy';elements.get('sectorSort').value='pct';elements.get('fundSort').value='yoy';elements.get('chipThreshold').value='0';
  const doc={getElementById:id=>elements.get(id),querySelectorAll:()=>[],querySelector(selector){assert.equal(selector,'script[src="/v19/platform/admin.js"]');return null},addEventListener(){},hidden:false,createElement:()=>makeElement('created')};
  const storage={getItem:()=>null,setItem(){}};const win={addEventListener(){},scrollTo(){}};
- const api=new Function('document','window','localStorage','location','StockSelection','setInterval','fetch',script+'\nreturn {setData(d,r,c,k,a){data=d;research=r;credit=c;riskData=k;archiveData=a;selectionCache=null;render()},setMinLots,setInstLots,go,detail,filter,recommendationRows,isDailyStrong,scanInstitution,chooseHomeStrategy,homeAccount,comparableReturns,realizedForCompare,clampChartWindow,zoomChartWindow,getChartWindow:()=>chartWindow,getMinLots:()=>minLots,getInstLots:()=>instLots};')(doc,win,storage,{protocol:'file:'},engine,()=>{},()=>Promise.reject(Error('Offline fixture')));
+ const api=new Function('document','window','localStorage','location','StockSelection','setInterval','fetch',script+'\nreturn {setData(d,r,c,k,a){data=d;research=r;credit=c;riskData=k;archiveData=a;selectionCache=null;render()},setMinLots,setInstLots,go,detail,filter,recommendationRows,isDailyStrong,scanInstitution,chooseHomeStrategy,homeAccount,comparableReturns,realizedForCompare,clampChartWindow,zoomChartWindow,getChartWindow:()=>chartWindow,getMinLots:()=>minLots,getInstLots:()=>instLots,getInstTiers:()=>[...INST_LOT_TIERS]};')(doc,win,storage,{protocol:'file:'},engine,()=>{},()=>Promise.reject(Error('Offline fixture')));
  api.setData(data,research,credit,risk,archive);
  for(const t of engine.VOLUME_TIERS){
   api.setMinLots(t);assert.equal(api.getMinLots(),t);for(const id of ['minLots','scanMinLots','radarMinLots'])assert.equal(elements.get(id).value,String(t));
   assert(api.recommendationRows().every(x=>x.r.volume>=t*1000));assert(data.stocks.filter(api.isDailyStrong).every(x=>x.volume>=t*1000));
   api.go('scan');for(const sig of ['daily','daily-inst','強勢訊號','轉強觀察']){elements.get('signal').value=sig;assert(api.filter().every(x=>x.volume>=t*1000))}
  }
- // Verify all nine threshold combinations against actual source rows, including empty results.
+ const instTiers=[1000,2000,3000,5000,7500,10000,15000,20000,30000];assert.deepEqual(api.getInstTiers(),instTiers);
+ // Verify all 27 threshold combinations against actual source rows, including empty results.
  api.go('scan');elements.get('signal').value='';elements.get('query').value='';elements.get('market').value='';
- for(const volume of engine.VOLUME_TIERS)for(const inst of engine.VOLUME_TIERS){
+ for(const volume of engine.VOLUME_TIERS)for(const inst of instTiers){
   api.setMinLots(volume);api.setInstLots(inst);
   for(const id of ['scanInstLots','radarInstLots'])assert.equal(elements.get(id).value,String(inst));
   const expected=data.stocks.filter(r=>Number.isFinite(r.volume)&&r.volume>=volume*1000&&Number.isFinite(api.scanInstitution(r))&&api.scanInstitution(r)>=inst*1000).map(r=>r.code).sort();
@@ -63,14 +64,16 @@ suite('dashboard syntax, IDs and interactions (DOM harness, not visual browser)'
  }
  api.setMinLots(1000);api.setInstLots(1000);
  // Unknown/negative institutional net-buy values and exact boundaries.
- const fixtures=[999999,1000000,5000000,10000000].flatMap((v,i)=>[null,-1000000,999999,1000000,5000000,10000000].map((n,j)=>({...data.stocks[0],code:String(8000+i*10+j),market:'TWSE',volume:v,institution:n,pct:5,signal:'強勢訊號'})));
+ const fixtures=[999999,1000000,5000000,10000000].flatMap((v,i)=>[null,-1000000,...instTiers.flatMap(n=>[n*1000-1,n*1000])].map((n,j)=>({...data.stocks[0],code:String(8000+i*100+j),market:'TWSE',volume:v,institution:n,pct:5,signal:'強勢訊號'})));
  const fixtureData={...data,mode:'demo',stocks:fixtures};
  api.setData(fixtureData,null,null,null,null);
- for(const volume of engine.VOLUME_TIERS)for(const inst of engine.VOLUME_TIERS){
+ for(const volume of engine.VOLUME_TIERS)for(const inst of instTiers){
   api.setMinLots(volume);api.setInstLots(inst);
   assert.deepEqual(api.filter().map(r=>r.code).sort(),fixtures.filter(r=>r.volume>=volume*1000&&Number.isFinite(r.institution)&&r.institution>=inst*1000).map(r=>r.code).sort());
  }
  api.setData(data,research,credit,risk,archive);
+ api.setInstLots(7500);win.StockWorkspace.applyCloudPrefs({watchlist:[],min_lots:5000});assert.equal(api.getInstLots(),7500,'member cloud preferences must not reset institutional filter');
+ api.setInstLots(1234);assert.equal(api.getInstLots(),1000,'unsupported tier safely defaults');
  api.setMinLots(1000);api.setInstLots(1000);
  for(const view of ['home','scan','chips','industry','fundamentals','archive','portfolio','watch','status'])api.go(view);
  api.go('home');for(const k of 'ABCDE'){api.chooseHomeStrategy(k);assert.equal(api.homeAccount().id,k);assert(elements.get('homeStrategyTitle').textContent.startsWith(k+' 策略'))}
