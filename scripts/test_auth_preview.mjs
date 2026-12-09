@@ -4,7 +4,7 @@ import fs from 'node:fs';
 const source=fs.readFileSync(new URL('../supabase/functions/stock-member-admin/handler.js',import.meta.url),'utf8');
 const {createHandler}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 const base='https://test.example',uid='11111111-1111-1111-1111-111111111111',token='fake.test.012345678901234567890',env={SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_PUBLISHABLE_KEY:'fake',ASSETS:{fetch:async req=>new Response(new URL(req.url).pathname==='/'?'<html><head></head><body><script defer src="profiles.js?v=1.7"></script>StockWorkspace</body></html>':'asset')}};
-let active=true,preference,role='member',adminWrites=0,edgeCalls=0;const target='22222222-2222-2222-2222-222222222222';
+let active=true,preference,role='member',adminWrites=0,edgeCalls=0,refreshCalls=0,logoutCalls=0,refreshRejected=false,refreshUnavailable=false;const refreshToken='fixture-refresh-token-123',rotatedRefresh='fixture-refresh-token-456';const target='22222222-2222-2222-2222-222222222222';
 const edgeEnv={SUPABASE_URL:'https://fixture.supabase.co',SUPABASE_PUBLISHABLE_KEYS:JSON.stringify({default:'fake'}),SUPABASE_SECRET_KEYS:JSON.stringify({default:'sb_secret_fixture'})};
 const mockFetch=async(url,options)=>{
  if(url.includes('/functions/v1/stock-member-admin')){edgeCalls++;assert.equal(options.headers.apikey,'fake');assert.equal(options.headers.authorization,'Bearer '+token);return edgeHandler(new Request(url,options))}
@@ -18,11 +18,12 @@ const mockFetch=async(url,options)=>{
   if(url.includes('/stock_members'))return Response.json([{user_id:uid,role:'admin',active:true},{user_id:target,role:'member',active:true}]);
  }
  if(url.includes('/auth/v1/health'))return Response.json({status:'ok'});
- if(url.includes('/token'))return Response.json({access_token:token,expires_in:3600,user:{id:uid}});
+ if(url.includes('grant_type=refresh_token')){refreshCalls++;assert.equal(JSON.parse(options.body).refresh_token,refreshToken);if(refreshUnavailable)return Response.json({error:'temporary'},{status:503});if(refreshRejected)return Response.json({error:'invalid_grant'},{status:400});return Response.json({access_token:token,refresh_token:rotatedRefresh,expires_in:3600,user:{id:uid}})}
+ if(url.includes('/token'))return Response.json({access_token:token,refresh_token:refreshToken,expires_in:3600,user:{id:uid}});
  if(url.includes('/auth/v1/user'))return Response.json({id:uid,email:'test@example.com',email_confirmed_at:'2026-12-08'});
  if(url.includes('/stock_members'))return Response.json([{role,active}]);
  if(url.includes('/stock_preferences')){if(options.method==='POST'){preference=JSON.parse(options.body);return new Response(null,{status:201})}return Response.json([{watchlist:['2330'],min_lots:1000}])}
- if(url.includes('/logout'))return new Response(null,{status:204});return new Response(null,{status:404});
+ if(url.includes('/logout')){logoutCalls++;return new Response(null,{status:204})}return new Response(null,{status:404});
 };
 const edgeHandler=createHandler(k=>edgeEnv[k],mockFetch);globalThis.fetch=mockFetch;
 const req=(p,method='GET',data,auth=false,origin=base)=>new Request(base+p,{method,headers:{...(auth?{cookie:'__Secure-stock_v19='+token}:{}),...(method!=='GET'?{origin,'content-type':'application/json'}:{})},body:data?JSON.stringify(data):undefined});
@@ -63,6 +64,25 @@ role='member';assert.equal((await handle(req('/v19/platform/admin.js','GET',null
 role='member';assert.equal((await handle(req('/v19/api/prefs','PUT',{watchlist:['00937B'],min_lots:1000},true),env)).status,200);
 active=false;assert.equal((await handle(req('/v19/api/session','GET',null,true),env)).status,401);assert.equal((await handle(req('/v19/platform/data.json','GET',null,true),env)).status,401);
 assert.equal((await handle(req('/v19/api/login','POST',{email:'test@example.com',password:'example'}),env)).status,403);
+// Persistent/session cookies, refresh rotation, member revalidation and logout.
+active=true;
+const remembered=await handle(req('/v19/api/login','POST',{email:'test@example.com',password:'example',remember:true}),env);
+const rememberedCookies=remembered.headers.getSetCookie();
+assert.equal(remembered.status,200);assert.equal(rememberedCookies.length,3);
+assert(rememberedCookies.some(c=>c.startsWith('__Secure-stock_refresh='+refreshToken+';')&&c.includes('Max-Age=2592000')));
+assert(rememberedCookies.every(c=>c.includes('HttpOnly')&&c.includes('Secure')&&c.includes('SameSite=Strict')));
+assert(!(await remembered.text()).includes(refreshToken));
+const temporary=await handle(req('/v19/api/login','POST',{email:'test@example.com',password:'example',remember:false}),env);
+assert(temporary.headers.getSetCookie().some(c=>c.startsWith('__Secure-stock_session='+refreshToken+';')&&!c.includes('Max-Age')));
+assert(temporary.headers.getSetCookie().some(c=>c.startsWith('__Secure-stock_refresh=;')&&c.includes('Max-Age=0')));
+const refreshReq=(path,method='GET',persistent=true)=>new Request(base+path,{method,headers:{cookie:(persistent?'__Secure-stock_refresh=':'__Secure-stock_session=')+refreshToken,...(method==='POST'?{origin:base}:{})}});
+const restored=await handle(refreshReq('/v19/platform/'),env);assert.equal(restored.status,200);assert(restored.headers.getSetCookie().some(c=>c.startsWith('__Secure-stock_refresh='+rotatedRefresh+';')));
+assert.equal(refreshCalls,1);
+const sessionRestored=await handle(refreshReq('/v19/api/session','GET',false),env);assert.equal(sessionRestored.status,200);assert(sessionRestored.headers.getSetCookie().some(c=>c.startsWith('__Secure-stock_session='+rotatedRefresh+';')&&!c.includes('Max-Age')));
+const out=await handle(refreshReq('/v19/api/logout','POST'),env);assert.equal(out.status,200);assert.equal(out.headers.getSetCookie().length,3);assert(out.headers.getSetCookie().every(c=>c.includes('Max-Age=0')));assert(logoutCalls>0);
+refreshRejected=true;const expired=await handle(refreshReq('/v19/platform/'),env);assert.equal(expired.status,303);assert(expired.headers.getSetCookie().every(c=>c.includes('Max-Age=0')));refreshRejected=false;
+active=false;const blocked=await handle(refreshReq('/v19/platform/data.json'),env);assert.equal(blocked.status,401);assert(blocked.headers.getSetCookie().every(c=>c.includes('Max-Age=0')));active=true;
+refreshUnavailable=true;await assert.rejects(()=>handle(refreshReq('/v19/api/session'),env),/HTTP-503/);refreshUnavailable=false;
 globalThis.fetch=async()=>{throw Error('connection failed')};
 const failed=await handle(req('/v19/api/health'),env);assert.equal((await failed.json()).upstream,'NETWORK');
 console.log('V2.0 Worker + independent Edge Function tests, member CRUD, no Cloudflare secret, protected assets and permissions passed');
