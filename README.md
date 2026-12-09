@@ -115,3 +115,6 @@ A–E dashboard selector defaults to E and persists per browser/device via local
 
 ### V2.0.2 Premium Gold
 Finalizes user-selected A palette: muted gold official-market label, cool gray-blue update notice. Both desktop and mobile use the same defaults, no query-string preview switch. Retains V2.0.1 portfolio selection/comparison, price red/green semantics, research logic, authentication and data schedules.
+
+### Stability regression pass
+The daily audit DOM harness supports the current chart cursor and admin-only quota selector; all five audit suites remain mandatory. UI builds also run the same data/DOM audit and sync scheduling checks. The browser test uses fixed iframe dimensions and rejects any width/height mismatch; tests 9 independent volume/institution threshold combinations and synthetic touch cursor/pinch gestures. A failed sync cannot be marked complete or skipped on its next scheduled attempt. The home status shows a concise retained-data warning when the latest sync manifest failed. No strategy, stored market history, database membership or deployment secrets changed. Repository visibility remains an owner-controlled action.

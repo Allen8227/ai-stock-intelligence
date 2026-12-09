@@ -13,3 +13,7 @@ assert(!s.ready(d,r,c,k,a,'2026-12-09T00:17:00Z'));
 console.log('V1.7.1 sync tests passed');
 
 assert(!s.plan('schedule',d,r,{...c,history_status:{inst_twse:{sessions:19},inst_tpex:{sessions:20}}},k,a,t));
+
+assert(!s.plan('schedule',d,r,c,k,a,t,{result:'failed'}),'failed previous run must be retried');
+assert(s.plan('schedule',d,r,c,k,a,t,{result:'success'}),'successful complete date may skip');
+console.log('Failed-sync retry and successful-skip checks passed');

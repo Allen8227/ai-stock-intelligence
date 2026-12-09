@@ -108,14 +108,41 @@ window.addEventListener('load',()=>{
    document.querySelector('[data-search-code="2330"]').click();if(!document.getElementById('detail').classList.contains('open')||!document.getElementById('detailTitle').textContent.includes('2330'))throw Error('Search detail '+el.id);
    document.getElementById('closeDetail').click();
  }
+ // Exact floor tests exercise DOM onchange handlers, not just pure model functions.
+ const savedData=data,savedCredit=credit,savedMin=minLots,savedInst=instLots;
+ go('scan');$('signal').value='';$('query').value='';$('market').value='';
+ const fixtureRows=[999999,1000000,5000000,10000000].flatMap((volume,i)=>[null,-1000000,999999,1000000,5000000,10000000].map((institution,j)=>({...savedData.stocks[0],code:String(8000+i*10+j),market:'TWSE',volume,institution,pct:5,signal:'強勢訊號'})));
+ data={...savedData,mode:'demo',stocks:fixtureRows};credit=null;selectionCache=null;
+ for(const v of [1000,5000,10000])for(const n of [1000,5000,10000]){
+   $('scanMinLots').value=String(v);$('scanMinLots').dispatchEvent(new Event('change',{bubbles:true}));
+   $('scanInstLots').value=String(n);$('scanInstLots').dispatchEvent(new Event('change',{bubbles:true}));
+   const expected=fixtureRows.filter(r=>r.volume>=v*1000&&Number.isFinite(r.institution)&&r.institution>=n*1000).map(r=>r.code).sort().join(',');
+   if(filter().map(r=>r.code).sort().join(',')!==expected||$('radarMinLots').value!==String(v)||$('radarInstLots').value!==String(n))throw Error('Volume/institution controls '+v+'/'+n);
+ }
+ data=savedData;credit=savedCredit;selectionCache=null;setMinLots(savedMin);setInstLots(savedInst);
+ // Deterministic synthetic OHLC fixture; no actual recommendation/portfolio history changed.
+ const sourceRow=data.stocks.find(r=>r.code==='2330'),bars=Array.from({length:60},(_,i)=>[new Date(Date.UTC(2026,7,1+i)).toISOString().slice(0,10),100+i,102+i,98+i,101+i,1000000+i*1000]);
+ data={...data,stocks:data.stocks.map(r=>r.code==='2330'?{...sourceRow,bars}:r)};selectionCache=null;
+ detail('2330');if(!chartContext||chartContext.bars.length<30)throw Error('K-line fixture unavailable');
+ const graph=$('detailChart'),rect=graph.getBoundingClientRect(),py=rect.top+rect.height*.35;
+ const pointer=(type,id,x)=>graph.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:id,pointerType:'touch',button:0,buttons:type==='pointerup'?0:1,clientX:rect.left+rect.width*x,clientY:py}));
+ pointer('pointerdown',1,.3);const selected=chartSelected;pointer('pointermove',1,.7);
+ if(!selected||!chartSelected||chartSelected===selected||!$('chartReadout').textContent.includes(chartSelected))throw Error('Touch cursor does not follow finger');
+ pointer('pointerup',1,.7);
+ const beforeZoom=chartWindow.count;pointer('pointerdown',1,.35);pointer('pointerdown',2,.65);pointer('pointermove',2,.9);
+ if(chartWindow.count>=beforeZoom||chartWindow.start<0||chartWindow.start+chartWindow.count>chartContext.full.length)throw Error('Touch pinch zoom bounds');
+ pointer('pointerup',2,.9);pointer('pointerup',1,.35);
+ if(chartPointers.size!==0)throw Error('Stuck touch pointers');
+ $('closeDetail').click();data=savedData;selectionCache=null;go('home');
  const originalData=data,originalResearch=research;
  data={...data,mode:'live'};research={records:{master_twse:{'2330':{sector:'半導體',name:'台積電'},'1111':{sector:'水泥',name:'測試公司'}},search_funds_twse:{'00919':{code:'00919',name:'測試基金',market:'TWSE',date:data.date,close:20,volume:10,pct:1}}}};
  if(searchStocks('半導體')[0]?.code!=='2330'||searchStocks('測試公司')[0]?.quote!==null||searchStocks('00919','fund')[0]?.code!=='00919')throw Error('Master/fund search');
  detail('1111');if(!document.getElementById('detailCharts').hidden)throw Error('Missing quote chart');document.getElementById('closeDetail').click();
  detail('00919');if(!document.getElementById('detailTitle').textContent.includes('00919'))throw Error('Fund detail');document.getElementById('closeDetail').click();
  data=originalData;research=originalResearch;
- out.textContent='LAYOUT-PASS '+innerWidth+'px 9 views';
+ out.textContent='LAYOUT-PASS '+innerWidth+'px '+innerHeight+'px 9 views, 9 threshold combinations, touch cursor/pinch';
  }catch(e){out.textContent='LAYOUT-FAIL '+e.message;}
+ if(window.parent!==window)window.parent.postMessage({kind:'stock-layout-result',text:out.textContent},'*');
 });
 </script>"""
 
@@ -129,13 +156,16 @@ def browser():
         assert '</body>' in src
         (d/'index.html').write_text(src.replace('</body>',PROBE+'</body>'),encoding='utf-8')
         for width,height in [(1440,900),(1024,768),(768,1024),(430,844),(375,812)]:
-            result=subprocess.run([chrome,'--headless','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--allow-file-access-from-files','--no-first-run','--user-data-dir='+str(d/('profile'+str(width))),f'--window-size={width},{height}','--virtual-time-budget=4000','--dump-dom',(d/'index.html').as_uri()],capture_output=True,text=True,timeout=45)
+            # Chrome may clamp a top-level window to 500px; a fixed iframe has the actual requested CSS viewport.
+            wrapper=d/f'viewport-{width}.html'
+            wrapper.write_text(f'''<!doctype html><meta charset="utf-8"><style>html,body{{margin:0;padding:0}}iframe{{display:block;width:{width}px;height:{height}px;border:0}}</style><pre id="layout-test-result">WAIT</pre><script>addEventListener('message',e=>{{if(e.source===document.querySelector('iframe').contentWindow&&e.data?.kind==='stock-layout-result')document.getElementById('layout-test-result').textContent=e.data.text}})</script><iframe src="index.html"></iframe>''',encoding='utf-8')
+            result=subprocess.run([chrome,'--headless','--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--allow-file-access-from-files','--no-first-run','--user-data-dir='+str(d/('profile'+str(width))),f'--window-size={max(width,500)},{height+100}','--virtual-time-budget=6000','--dump-dom',wrapper.as_uri()],capture_output=True,text=True,timeout=60)
             import re,html
             match=re.search(r'<pre id="layout-test-result">([^<]*)</pre>',result.stdout)
             msg=html.unescape(match.group(1)) if match else 'No browser result: '+result.stderr[-600:]
             print(msg,flush=True)
             assert result.returncode==0 and msg.startswith('LAYOUT-PASS'),msg
-            actual=int(msg.split()[1][:-2]);assert (actual>900 if width>900 else actual<=900),msg
+            actual=int(msg.split()[1][:-2]);actual_height=int(msg.split()[2][:-2]);assert (actual,actual_height)==(width,height),f'Expected {width}x{height}: {msg}'
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--browser',action='store_true');args=parser.parse_args()

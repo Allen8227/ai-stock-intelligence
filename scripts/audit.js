@@ -1,4 +1,4 @@
-/* V1.5.1 regression audit: five independent suites. */
+/* Regression audit: five independent suites; DOM harness and live-data checks. */
 'use strict';
 require('./test_selection_v16.js');
 const fs=require('fs'),path=require('path'),assert=require('node:assert/strict');
@@ -32,19 +32,53 @@ suite('selection floor and risk exclusion',()=>{
 });
 suite('dashboard syntax, IDs and interactions (DOM harness, not visual browser)',()=>{
  new Function(script);const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);assert.equal(new Set(ids).size,ids.length);for(const m of script.matchAll(/\$\('([^']+)'\)/g))assert(ids.includes(m[1]),'Missing id '+m[1]);
- const elements=new Map(ids.map(id=>[id,{id,value:'',innerHTML:'',textContent:'',style:{},classList:{toggle(){},add(){},remove(){},contains(){return false}},setAttribute(){},addEventListener(){},clientWidth:800,clientHeight:300}]));
+ const makeElement=id=>{
+  const classes=new Set(),attrs=new Map(),listeners=new Map();
+  return {id,value:'',innerHTML:'',textContent:'',style:{},hidden:false,open:false,disabled:false,dataset:{},
+   classList:{toggle(k,force){const on=force===undefined?!classes.has(k):!!force;on?classes.add(k):classes.delete(k);return on},add(...keys){keys.forEach(k=>classes.add(k))},remove(...keys){keys.forEach(k=>classes.delete(k))},contains(k){return classes.has(k)}},
+   setAttribute(k,v){attrs.set(k,String(v))},getAttribute(k){return attrs.get(k)??null},removeAttribute(k){attrs.delete(k)},
+   addEventListener(k,fn){listeners.set(k,fn)},querySelector(k){assert.equal(k,'[data-chart-cursor]');return null},
+   insertAdjacentHTML(where,html){assert.equal(where,'beforeend');this.innerHTML+=html},getBoundingClientRect(){return {left:0,top:0,width:800,height:300,right:800,bottom:300}},
+   showModal(){this.open=true},close(){this.open=false},focus(){},scrollIntoView(){},click(){this.onclick?.()},clientWidth:800,clientHeight:300};
+ };
+ const elements=new Map(ids.map(id=>[id,makeElement(id)]));
  elements.get('demo-data').textContent=html.match(/<script id="demo-data" type="application\/json">([\s\S]*?)<\/script>/)[1];
  elements.get('sort').value='score';elements.get('chipSort').value='buy';elements.get('sectorSort').value='pct';elements.get('fundSort').value='yoy';elements.get('chipThreshold').value='0';
- const doc={getElementById:id=>elements.get(id),querySelectorAll:()=>[],addEventListener(){},hidden:false,createElement:()=>({click(){}})};
+ const doc={getElementById:id=>elements.get(id),querySelectorAll:()=>[],querySelector(selector){assert.equal(selector,'script[src="/v19/platform/admin.js"]');return null},addEventListener(){},hidden:false,createElement:()=>makeElement('created')};
  const storage={getItem:()=>null,setItem(){}};const win={addEventListener(){},scrollTo(){}};
- const api=new Function('document','window','localStorage','location','StockSelection','setInterval','fetch',script+'\nreturn {setData(d,r,c,k,a){data=d;research=r;credit=c;riskData=k;archiveData=a;selectionCache=null;render()},setMinLots,go,detail,filter,recommendationRows,isDailyStrong,getMinLots:()=>minLots};')(doc,win,storage,{protocol:'file:'},engine,()=>{},()=>Promise.reject(Error('Offline fixture')));
+ const api=new Function('document','window','localStorage','location','StockSelection','setInterval','fetch',script+'\nreturn {setData(d,r,c,k,a){data=d;research=r;credit=c;riskData=k;archiveData=a;selectionCache=null;render()},setMinLots,setInstLots,go,detail,filter,recommendationRows,isDailyStrong,scanInstitution,chooseHomeStrategy,homeAccount,comparableReturns,realizedForCompare,clampChartWindow,zoomChartWindow,getMinLots:()=>minLots,getInstLots:()=>instLots};')(doc,win,storage,{protocol:'file:'},engine,()=>{},()=>Promise.reject(Error('Offline fixture')));
  api.setData(data,research,credit,risk,archive);
  for(const t of engine.VOLUME_TIERS){
   api.setMinLots(t);assert.equal(api.getMinLots(),t);for(const id of ['minLots','scanMinLots','radarMinLots'])assert.equal(elements.get(id).value,String(t));
   assert(api.recommendationRows().every(x=>x.r.volume>=t*1000));assert(data.stocks.filter(api.isDailyStrong).every(x=>x.volume>=t*1000));
   api.go('scan');for(const sig of ['daily','daily-inst','強勢訊號','轉強觀察']){elements.get('signal').value=sig;assert(api.filter().every(x=>x.volume>=t*1000))}
  }
+ // Verify all nine threshold combinations against actual source rows, including empty results.
+ api.go('scan');elements.get('signal').value='';elements.get('query').value='';elements.get('market').value='';
+ for(const volume of engine.VOLUME_TIERS)for(const inst of engine.VOLUME_TIERS){
+  api.setMinLots(volume);api.setInstLots(inst);
+  for(const id of ['scanInstLots','radarInstLots'])assert.equal(elements.get(id).value,String(inst));
+  const expected=data.stocks.filter(r=>Number.isFinite(r.volume)&&r.volume>=volume*1000&&Number.isFinite(api.scanInstitution(r))&&api.scanInstitution(r)>=inst*1000).map(r=>r.code).sort();
+  assert.deepEqual(api.filter().map(r=>r.code).sort(),expected);
+ }
+ api.setMinLots(1000);api.setInstLots(1000);
+ // Unknown/negative institutional net-buy values and exact boundaries.
+ const fixtures=[999999,1000000,5000000,10000000].flatMap((v,i)=>[null,-1000000,999999,1000000,5000000,10000000].map((n,j)=>({...data.stocks[0],code:String(8000+i*10+j),market:'TWSE',volume:v,institution:n,pct:5,signal:'強勢訊號'})));
+ const fixtureData={...data,mode:'demo',stocks:fixtures};
+ api.setData(fixtureData,null,null,null,null);
+ for(const volume of engine.VOLUME_TIERS)for(const inst of engine.VOLUME_TIERS){
+  api.setMinLots(volume);api.setInstLots(inst);
+  assert.deepEqual(api.filter().map(r=>r.code).sort(),fixtures.filter(r=>r.volume>=volume*1000&&Number.isFinite(r.institution)&&r.institution>=inst*1000).map(r=>r.code).sort());
+ }
+ api.setData(data,research,credit,risk,archive);
+ api.setMinLots(1000);api.setInstLots(1000);
  for(const view of ['home','scan','chips','industry','fundamentals','archive','portfolio','watch','status'])api.go(view);
+ api.go('home');for(const k of 'ABCDE'){api.chooseHomeStrategy(k);assert.equal(api.homeAccount().id,k);assert(elements.get('homeStrategyTitle').textContent.startsWith(k+' 策略'))}
+ assert.equal(api.realizedForCompare({equity:100,closed:2,trades:[{side:'賣出',pnl:5}]}),null);
+ const curves=[...'ABCDE'].map((id,i)=>({id,curve:[{date:'2026-01-01',value:100},{date:'2026-01-02',value:100+i}]}));
+ assert.equal(api.comparableReturns(curves).rows[0].id,'E');curves[4].curve.pop();assert.equal(api.comparableReturns(curves).rows.length,0);
+ assert.deepEqual(api.clampChartWindow(120,1,-5),{count:8,start:0});
+ const zoom=api.zoomChartWindow(120,{count:60,start:60},.5,.5);assert.equal(zoom.count,30);assert(zoom.start>=0&&zoom.start+zoom.count<=120);
  api.detail(data.stocks.find(r=>r.bars?.length>=30).code);
 });
 suite('archive immutability format, tier floors and schedule',()=>{

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/preview.yml', 'site/index.html', 'site/v19/**', 'worker/**', 'wrangler.jsonc', 'scripts/test_auth_preview.mjs', 'scripts/test_layout.py', 'site/_headers', 'pages-retired/**']
+    paths: ['.github/workflows/preview.yml', 'site/index.html', 'site/v19/**', 'worker/**', 'wrangler.jsonc', 'scripts/test_auth_preview.mjs', 'scripts/test_layout.py', 'scripts/audit.js', 'scripts/test_sync.js', 'scripts/sync_status.js', 'site/_headers', 'pages-retired/**']
 permissions:
   contents: read
   pages: write
@@ -22,6 +22,10 @@ jobs:
           ref: main
       - name: Test mandatory authentication and admin permissions
         run: node scripts/test_auth_preview.mjs
+      - name: Run five data and dashboard regression audit suites
+        run: node scripts/audit.js
+      - name: Verify sync retry and scheduling
+        run: node scripts/test_sync.js
       - name: Verify nine-page desktop and mobile browser layout
         run: python scripts/test_layout.py --browser
       - uses: actions/configure-pages@v5

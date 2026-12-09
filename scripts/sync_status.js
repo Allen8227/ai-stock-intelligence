@@ -19,19 +19,19 @@ function scheduledSlot(cron,start){
  const delay=Math.round((t-slot)/1000);if(delay<0||delay>12*3600)return null;
  return {planned:slot.toISOString(),start_delay_seconds:delay};
 }
-function plan(event,d,r,c,k,a,t){
+function plan(event,d,r,c,k,a,t,previous=null){
  const date=day(t),n=Number(date.slice(-2));
  const monthlyPending=n<=15&&['revenue_twse','revenue_tpex'].some(k=>{const v=r?.status?.[k];return Number(v?.target_count||0)<Number(v?.count||1)});
  const historyPending=!!c?.history_status&&['inst_twse','inst_tpex'].some(k=>Number(c.history_status[k]?.sessions||0)<20);
  const searchPending=['search_funds_twse','search_funds_tpex'].some(k=>r?.status?.[k]?.ok!==true||r.status[k].date!==date);
- return event==='schedule'&&ready(d,r,c,k,a,t)&&!monthlyPending&&!historyPending&&!searchPending
+ return event==='schedule'&&previous?.result!=='failed'&&ready(d,r,c,k,a,t)&&!monthlyPending&&!historyPending&&!searchPending
 }
 function main(){
  const [d,r,c,k,a]=['data.json','research.json','credit.json','risk.json','recommendations.json'].map(read),env=process.env,now=new Date().toISOString();
- if(process.argv.includes('--plan')){const e=read('ai_portfolio.json');console.log('skip='+(plan(env.SYNC_EVENT,d,r,c,k,a,now)&&e?.last_date===d.date&&e?.signal_date===d.date));return}
+ if(process.argv.includes('--plan')){const e=read('ai_portfolio.json');console.log('skip='+(plan(env.SYNC_EVENT,d,r,c,k,a,now,read('sync.json'))&&e?.last_date===d.date&&e?.signal_date===d.date));return}
  if(!process.argv.includes('--write'))return;
  const start=env.SYNC_STARTED||now,slot=env.SYNC_EVENT==='schedule'?scheduledSlot(env.SYNC_CRON,start):null;
- const status={version:'1.7.1',run_id:env.GITHUB_RUN_ID||null,trigger:env.SYNC_EVENT||'unknown',started:start,collection_finished:now,planned:slot?.planned||null,start_delay_seconds:slot?.start_delay_seconds??null,result:env.SYNC_RESULT==='success'?'success':'failed',market_date:d?.date||null,quote_updated:d?.updated||null,simulation_pending:!!d?.status?.simulation_pending,complete:ready(d,r,c,k,a,now),stages:Object.fromEntries(['prices','research','credit','risk','recommend','ai','audit'].map(x=>[x,env['SYNC_'+x.toUpperCase()]||'unknown']))};
+ const status={version:'1.7.1',run_id:env.GITHUB_RUN_ID||null,trigger:env.SYNC_EVENT||'unknown',started:start,collection_finished:now,planned:slot?.planned||null,start_delay_seconds:slot?.start_delay_seconds??null,result:env.SYNC_RESULT==='success'?'success':'failed',market_date:d?.date||null,quote_updated:d?.updated||null,simulation_pending:!!d?.status?.simulation_pending,complete:env.SYNC_RESULT==='success'&&ready(d,r,c,k,a,now),stages:Object.fromEntries(['prices','research','credit','risk','recommend','ai','audit'].map(x=>[x,env['SYNC_'+x.toUpperCase()]||'unknown']))};
  fs.writeFileSync(path.join(site,'sync.json.tmp'),JSON.stringify(status));fs.renameSync(path.join(site,'sync.json.tmp'),path.join(site,'sync.json'));
  console.log('Sync status',status);
 }
