@@ -46,7 +46,7 @@ suite('dashboard syntax, IDs and interactions (DOM harness, not visual browser)'
  elements.get('sort').value='score';elements.get('chipSort').value='buy';elements.get('sectorSort').value='pct';elements.get('fundSort').value='yoy';elements.get('chipThreshold').value='0';
  const doc={getElementById:id=>elements.get(id),querySelectorAll:()=>[],querySelector(selector){assert.equal(selector,'script[src="/v19/platform/admin.js"]');return null},addEventListener(){},hidden:false,createElement:()=>makeElement('created')};
  const storage={getItem:()=>null,setItem(){}};const win={addEventListener(){},scrollTo(){}};
- const api=new Function('document','window','localStorage','location','StockSelection','setInterval','fetch',script+'\nreturn {setData(d,r,c,k,a){data=d;research=r;credit=c;riskData=k;archiveData=a;selectionCache=null;render()},setMinLots,setInstLots,go,detail,filter,recommendationRows,isDailyStrong,scanInstitution,chooseHomeStrategy,homeAccount,comparableReturns,realizedForCompare,clampChartWindow,zoomChartWindow,getMinLots:()=>minLots,getInstLots:()=>instLots};')(doc,win,storage,{protocol:'file:'},engine,()=>{},()=>Promise.reject(Error('Offline fixture')));
+ const api=new Function('document','window','localStorage','location','StockSelection','setInterval','fetch',script+'\nreturn {setData(d,r,c,k,a){data=d;research=r;credit=c;riskData=k;archiveData=a;selectionCache=null;render()},setMinLots,setInstLots,go,detail,filter,recommendationRows,isDailyStrong,scanInstitution,chooseHomeStrategy,homeAccount,comparableReturns,realizedForCompare,clampChartWindow,zoomChartWindow,getChartWindow:()=>chartWindow,getMinLots:()=>minLots,getInstLots:()=>instLots};')(doc,win,storage,{protocol:'file:'},engine,()=>{},()=>Promise.reject(Error('Offline fixture')));
  api.setData(data,research,credit,risk,archive);
  for(const t of engine.VOLUME_TIERS){
   api.setMinLots(t);assert.equal(api.getMinLots(),t);for(const id of ['minLots','scanMinLots','radarMinLots'])assert.equal(elements.get(id).value,String(t));
@@ -79,7 +79,11 @@ suite('dashboard syntax, IDs and interactions (DOM harness, not visual browser)'
  assert.equal(api.comparableReturns(curves).rows[0].id,'E');curves[4].curve.pop();assert.equal(api.comparableReturns(curves).rows.length,0);
  assert.deepEqual(api.clampChartWindow(120,1,-5),{count:8,start:0});
  const zoom=api.zoomChartWindow(120,{count:60,start:60},.5,.5);assert.equal(zoom.count,30);assert(zoom.start>=0&&zoom.start+zoom.count<=120);
- api.detail(data.stocks.find(r=>r.bars?.length>=30).code);
+ const stock=data.stocks.find(r=>r.bars?.length>=30);assert(stock);
+ const noBars={...data,stocks:data.stocks.map(r=>r.code===stock.code?{...r,bars:[]}:r)};
+ api.setData(noBars,research,credit,risk,archive);api.detail(stock.code);assert.equal(api.getChartWindow().count,0);
+ api.setData(data,research,credit,risk,archive);api.detail(stock.code);
+ assert(api.getChartWindow().count>=30,'Restored OHLC history must reset an empty chart window');
 });
 suite('archive immutability format, tier floors and schedule',()=>{
  const keys=new Set();for(const day of archive.days){const k=day.date+'|'+(day.min_lots??'legacy')+'|'+day.version;assert(!keys.has(k));keys.add(k);for(const e of day.entries){if(['1.6','1.6.1','1.7','1.8.2'].includes(day.version))assert(e.risk_verified===true);if(day.min_lots){assert(engine.VOLUME_TIERS.includes(day.min_lots));assert.equal(e.min_lots,day.min_lots);assert(e.volume_shares>=day.min_lots*1000)}for(const [n,p] of Object.entries(e.performance||{}))if(p.state==='observed'){assert([1,3,5,20].includes(Number(n)));assert(p.start>day.date&&p.end>=p.start);assert(Math.abs((p.exit_close/p.entry_open-1)*100-p.return_pct)<.011)}}}
