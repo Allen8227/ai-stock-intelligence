@@ -1,7 +1,7 @@
 /* V1.8 forward-only virtual portfolio; no broker access. */
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
-const INITIAL=1000000,STOP=.05,TAKE=.12,SLIP=.001,FEE=.001425,TAX=.003,MODEL='1.8.2';
+const INITIAL=1000000,STOP=.05,TAKE=.12,SLIP=.001,FEE=.001425,TAX=.003,MODEL=require('../site/selection.js').VERSION;
 const round=x=>Math.round(x*100)/100,fee=x=>Math.max(20,x*FEE);
 const day=t=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t));
 const fresh=()=>({version:'1.8',id:'E',name:'AI 精選模擬投資',initial:INITIAL,cash:INITIAL,positions:[],trades:[],pending:[],curve:[],benchmark:[],last_date:null,started:null,signal_date:null,signal_status:'等待首次正式行情',events:[],base_close:null,equity:INITIAL,return_pct:0,drawdown:0,win:null,closed:0,benchmark_pct:null,excess_pct:null});
@@ -65,7 +65,7 @@ function advance(old,data,archive,now){
     if(limit-held<=0||slots<=0)continue;
     const room=Math.min(Math.max(0,equity()*.4-sum(g)),available);
     const each=Math.min(room/Math.max(1,list.length),equity()*(g==='stable'?.2:.1));
-    for(const x of list){if(each<20||slots<=0)break;a.pending.push({date,code:x.code,name:x.name,side:'buy',category:x.category==='stable'?'stable':'strong',budget:each,reserve,model:MODEL,reason:'正式精選封存 V'+MODEL+'｜'+(g==='stable'?'相對穩健':'強勢研究')});available-=each;slots--}
+    for(const x of list){if(each<20||slots<=0)break;a.pending.push({date,code:x.code,name:x.name,side:'buy',category:x.category==='stable'?'stable':'strong',budget:each,reserve,model:MODEL,reason:'正式精選封存｜'+(g==='stable'?'相對穩健':'強勢研究')});available-=each;slots--}
    }
    a.signal_date=date;a.signal_model=MODEL;a.signal_status=a.pending.some(x=>x.side==='buy'&&x.date===date)?'正式精選已建立次日買單':'正式清單已核對，無符合配置的新買單';
   }

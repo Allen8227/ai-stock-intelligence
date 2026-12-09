@@ -3,7 +3,7 @@
 'use strict';
 const fmt=(v,d=0)=>v==null?'—':Number(v).toLocaleString('zh-TW',{minimumFractionDigits:d,maximumFractionDigits:d});
 const pct=v=>v==null?'—':(v>0?'+':'')+fmt(v,2)+'%';
-const VERSION='1.8.2';
+const VERSION='1.9.0';
 const VOLUME_TIERS=[1000,5000,10000];
 const normalizeLots=n=>VOLUME_TIERS.includes(Number(n))?Number(n):1000;
 
@@ -84,7 +84,7 @@ function institutionWindow(r,n){
 }
 let breadthCache=null,breadthWeak=false;
 function marketIsWeak(){if(breadthCache!==data){const b=data.stocks.filter(x=>x.code!=='0050'&&Number.isFinite(x.pct));breadthWeak=b.length>0&&b.filter(x=>x.pct<0).length/b.length>=.65;breadthCache=data}return breadthWeak}
-function assess(r){
+function assessBase(r){
  const tr=trendData(r),inst=creditRow(r,'inst'),m=creditRow(r,'margin'),rev=meta(r,'revenue'),industry=meta(r,'master'),v=meta(r,'valuation');
  const five=institutionWindow(r,5),ten=institutionWindow(r,10),twenty=institutionWindow(r,20),ratio=inst&&r.volume>0?inst.total/r.volume*100:null;
  const marketWeak=marketIsWeak();const sector=sectorMap.get(industry?.sector)||null;const guard=riskFor(r);
@@ -126,35 +126,56 @@ function assess(r){
  return {r,tr,inst,m,rev,industry,v,five,ten,twenty,ratio,checks,pass,unknown,failed,total,strict,risks,quality,sector,guard,vol20,researchEligible,pendingEligible,stable:!!stable,stableShape:!!stableShape,formalEligible,formalReasons,reasons};
 }
 
+// Parallel formal admission: preserve the old path and require corroborated new signals.
+function assess(r){
+ const x=assessBase(r),b=r.bars||[],tail=marketDates.slice(-30);
+ const eligible=data.mode==='live'&&r.date===data.date&&x.guard.verified&&!x.guard.blocked&&research?.market_date===data.date&&x.inst?.total>0&&(x.inst.foreign>0||x.inst.trust>0)&&x.checks[2][1]===true&&x.checks[5][1]===true&&tail.length===30&&tail.at(-1)===data.date&&b.slice(-30).map(z=>z[0]).join('|')===tail.join('|')&&b.at(-1)?.[4]===r.close&&finite(r.pct)&&r.pct>=-5&&r.pct<=7;
+ if(!eligible)return {...x,strategies:[],advancedChecks:[],strategyScore:null,strategyFormal:false,legacyFormal:x.formalEligible};
+ const t=indicators(b),rel=ret5(r),relative=finite(rel)&&finite(benchmark)?rel-benchmark:null;
+ const gt=(a,z)=>finite(a)&&finite(z)&&a>z,ge=(a,z)=>finite(a)&&finite(z)&&a>=z,le=(a,z)=>finite(a)&&finite(z)&&a<=z,band=(a,l,h)=>ge(a,l)&&le(a,h);
+ if(t.history<30||!le(t.vol20,6.5)||!le(t.atrPct,8)||!le(t.extension,18))return {...x,technical:t,relative,strategies:[],advancedChecks:[],strategyScore:null,strategyFormal:false,legacyFormal:x.formalEligible};
+ const strategies=strategySignals(x,t,relative),strategyScore=strategies[0]?.score??null;
+ const patterns=t.soldiers||t.engulf||t.morning||t.doubleBottom||t.boxBreak||t.flagBreak||t.divergence;
+ const advancedChecks=[
+  ['趨勢結構',gt(t.ma5,t.ma10)||gt(t.slope,0)||gt(t.ma20,t.ma60)],
+  ['動能確認',band(t.rsi,35,78)&&(gt(t.macdHist,t.prevHist)||gt(t.macdHist,0)||t.kCross||gt(t.cci,0))],
+  ['量價確認',gt(t.obvDelta,0)&&(ge(t.mfi,50)||ge(t.vr,1.2)||t.volumeBreak)],
+  ['型態與相對強度',!!patterns||ge(t.adx,20)||gt(relative,0)]
+ ];
+ const confirmations=advancedChecks.filter(z=>z[1]===true).length;
+ const period=x.rev?.period,monthIndex=z=>Number(z.slice(0,4))*12+Number(z.slice(5,7))-1;
+ const age=typeof period==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(period)?monthIndex(data.date)-monthIndex(period):null;
+ const freshFundamentals=x.checks[4][1]===true&&age!==null&&age>=1&&age<=2&&(!finite(x.v?.pe)||x.v.pe>0);
+ const verifiedFlows=ge(x.ratio,1)&&!!x.five&&x.five.total>0&&x.five.positive>=2;
+ const controlledRisk=band(r.pct,-3,5)&&le(t.vol20,5)&&le(t.atrPct,5)&&band(t.extension,-10,12)&&band(t.rsi,35,78);
+ const strongSignal=strategyScore===100||strategies.length>=2&&ge(strategyScore,92);
+ const weakMarketOK=!marketIsWeak()||r.score>=85&&confirmations===4;
+ const strategyFormal=!!(freshFundamentals&&verifiedFlows&&controlledRisk&&strongSignal&&confirmations>=3&&weakMarketOK);
+ const formalEligible=x.formalEligible||strategyFormal;
+ const stableViaStrategy=strategyFormal&&strategies.some(z=>z.name===STRATEGIES[7])&&le(t.vol20,2.8)&&le(Math.abs(r.pct),3)&&finite(x.m?.margin_pct)&&x.m.margin_pct<=5&&gt(t.ma20,t.ma60);
+ return {...x,technical:t,relative,strategies,strategyScore,advancedChecks,confirmations,strategyFormal,legacyFormal:x.formalEligible,formalEligible,researchEligible:x.researchEligible||strategyFormal,stable:x.stable||stableViaStrategy,stableShape:x.stableShape||stableViaStrategy,formalReasons:formalEligible?[]:x.formalReasons,reasons:[...x.reasons,...(strategyFormal?strategies.map(z=>z.name):[])],risks:strategyFormal?x.risks.filter(z=>!z.startsWith('未達正式品質門檻')&&!z.startsWith('研究候選，未通過全部嚴選條件')):x.risks};
+}
 const seen=new Set();const all=data.mode==='live'?data.stocks.filter(r=>/^[1-9][0-9]{3}$/.test(r.code)&&Number.isFinite(r.score)&&Number.isFinite(r.volume)&&r.volume>=minShares&&r.date===data.date&&!seen.has(r.code)&&seen.add(r.code)).map(assess):[];
-const sort=(a,b)=>Number(b.strict)-Number(a.strict)||b.total-a.total||b.quality-a.quality||b.r.close*b.r.volume-a.r.close*a.r.volume||a.r.code.localeCompare(b.r.code);
+const sort=(a,b)=>Number(b.strict)-Number(a.strict)||Number(b.formalEligible)-Number(a.formalEligible)||((b.strategyScore??0)-(a.strategyScore??0))||b.total-a.total||b.quality-a.quality||b.r.close*b.r.volume-a.r.close*a.r.volume||a.r.code.localeCompare(b.r.code);
 const strict=all.filter(x=>x.strict).sort(sort);
 const watch=all.filter(x=>x.researchEligible).sort(sort);
 const pending=all.filter(x=>x.pendingEligible).sort(sort);
 const formal=watch.filter(x=>x.formalEligible);const reserve=formal.filter(x=>x.stable).sort((a,b)=>a.vol20-b.vol20||b.quality-a.quality||a.r.code.localeCompare(b.r.code)).slice(0,2);
 const picks=reserve.map(x=>({...x,category:'stable'})),reserved=new Set(picks.map(x=>x.r.code)),sectorCounts=new Map();
 const sectorKey=x=>x.industry?.sector||'未分類';for(const x of picks)sectorCounts.set(sectorKey(x),(sectorCounts.get(sectorKey(x))||0)+1);
-for(const x of formal){if(picks.length>=10)break;if(reserved.has(x.r.code)||(sectorCounts.get(sectorKey(x))||0)>=3)continue;picks.push({...x,category:x.strict?'strict':x.stable?'balanced':'turnaround'});reserved.add(x.r.code);sectorCounts.set(sectorKey(x),(sectorCounts.get(sectorKey(x))||0)+1)}
+for(const x of formal){if(picks.length>=10)break;if(reserved.has(x.r.code)||(sectorCounts.get(sectorKey(x))||0)>=3)continue;picks.push({...x,category:x.strict?'strict':x.stable?'balanced':x.strategyFormal&&!x.legacyFormal?'strategy':'turnaround'});reserved.add(x.r.code);sectorCounts.set(sectorKey(x),(sectorCounts.get(sectorKey(x))||0)+1)}
 const combined=[...watch,...pending];
  const candidateSort=(a,b)=>Number(b.guard.verified)-Number(a.guard.verified)||sort(a,b);
  const displayReserve=combined.filter(x=>x.stableShape).sort((a,b)=>Number(b.guard.verified)-Number(a.guard.verified)||a.vol20-b.vol20||b.quality-a.quality||a.r.code.localeCompare(b.r.code)).slice(0,2);
  const displayPicks=[],displaySeen=new Set(),displaySectors=new Map();function addDisplay(x,category){const k=sectorKey(x);if(displayPicks.length>=10||displaySeen.has(x.r.code)||(displaySectors.get(k)||0)>=3)return;displayPicks.push({...x,category});displaySeen.add(x.r.code);displaySectors.set(k,(displaySectors.get(k)||0)+1)}
  for(const x of displayReserve)addDisplay(x,x.guard.verified?'stable':'pending-stable');for(const x of combined.slice().sort(candidateSort))addDisplay(x,x.guard.verified?(x.strict?'strict':x.stable?'balanced':'turnaround'):'pending');
  const displayAll=[...displayPicks,...combined.slice().sort(candidateSort).filter(x=>!displaySeen.has(x.r.code)).map(x=>({...x,category:x.guard.verified?(x.strict?'strict':x.stable?'balanced':'turnaround'):'pending'}))];
- // Independent experimental research pool: never modifies official picks or portfolio.
-const multiAll=[];
-for(const x of all){
- const r=x.r,b=r.bars||[],d=b.map(z=>z[0]),tail=marketDates.slice(-30);
- if(!x.guard.verified||x.guard.blocked||research?.market_date!==data.date||!x.inst||x.inst.total<=0||!(x.inst.foreign>0||x.inst.trust>0)||x.checks[2][1]!==true||x.checks[5][1]!==true||tail.length<30||d.slice(-30).join('|')!==tail.join('|')||b.at(-1)?.[4]!==r.close||!finite(r.pct)||r.pct<-5||r.pct>7)continue;
- const t=indicators(b);if(t.history<30||!finite(t.vol20)||t.vol20>6.5||!finite(t.atrPct)||t.atrPct>8||!finite(t.extension)||t.extension>18)continue;
- const rel=ret5(r),relative=finite(rel)&&finite(benchmark)?rel-benchmark:null;
- const strategies=strategySignals(x,t,relative);
- if(strategies.length)multiAll.push({...x,technical:t,relative,strategies,strategyScore:strategies[0].score,category:'multi'});
-}
+ // All strategy matches remain inspectable; only the qualified subset enters picks.
+const multiAll=all.filter(x=>x.strategies?.length>0).map(x=>({...x,category:'multi'}));
 multiAll.sort((a,b)=>b.strategyScore-a.strategyScore||b.strategies.length-a.strategies.length||b.quality-a.quality||a.r.code.localeCompare(b.r.code));
 const multiPicks=[],multiSectors=new Map();for(const x of multiAll){const k=sectorKey(x);if(multiPicks.length>=10)break;if((multiSectors.get(k)||0)>=3)continue;multiPicks.push(x);multiSectors.set(k,(multiSectors.get(k)||0)+1)}
 const strategyCounts=STRATEGIES.map(name=>({name,count:multiAll.filter(x=>x.strategies.some(s=>s.name===name)).length}));
-const diagnostics={display:displayPicks.length,displayStable:displayPicks.filter(x=>['stable','pending-stable'].includes(x.category)).length,scanned:all.length,verified:all.filter(x=>x.guard.verified&&!x.guard.blocked).length,pending:pending.length,eligible:watch.length,formal:formal.length,qualityExcluded:watch.length-formal.length,stable:picks.filter(x=>x.category==='stable').length,concentrationSkipped:formal.length-picks.length};
+const diagnostics={strategyFormal:formal.filter(x=>x.strategyFormal).length,newStrategyFormal:formal.filter(x=>x.strategyFormal&&!x.legacyFormal).length,display:displayPicks.length,displayStable:displayPicks.filter(x=>['stable','pending-stable'].includes(x.category)).length,scanned:all.length,verified:all.filter(x=>x.guard.verified&&!x.guard.blocked).length,pending:pending.length,eligible:watch.length,formal:formal.length,qualityExcluded:watch.length-formal.length,stable:picks.filter(x=>x.category==='stable').length,concentrationSkipped:formal.length-picks.length};
 return {assess,strict,watch,formal,pending,picks,displayPicks,displayAll,multiAll,multiPicks,strategyCounts,diagnostics,minLots,sectors:[...sectorMap.values()].sort((a,b)=>Number(b.strong)-Number(a.strong)||(b.relative??-Infinity)-(a.relative??-Infinity)),benchmark,marketWeak:marketIsWeak(),excluded:all.filter(x=>x.guard.blocked).length};
 }
 return {build,indicators,strategySignals,STRATEGIES,normalizeLots,VOLUME_TIERS,VERSION};
