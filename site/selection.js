@@ -6,6 +6,60 @@ const pct=v=>v==null?'—':(v>0?'+':'')+fmt(v,2)+'%';
 const VERSION='1.8.2';
 const VOLUME_TIERS=[1000,5000,10000];
 const normalizeLots=n=>VOLUME_TIERS.includes(Number(n))?Number(n):1000;
+
+const STRATEGIES=['多頭趨勢','低檔反轉','箱型突破','法人布局','強勢回檔','波段成長','波動收斂','穩健低波動'];
+const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:null;
+const finite=Number.isFinite;
+const allTrue=a=>a.every(x=>x===true);
+function indicators(b){
+ const empty={history:0};if(!Array.isArray(b)||!b.length||!b.every((x,i)=>Array.isArray(x)&&x.length>=6&&x.slice(1,6).every(finite)&&x[1]>0&&x[3]>0&&x[4]>0&&x[2]>=Math.max(x[1],x[4])&&x[3]<=Math.min(x[1],x[4])&&x[5]>=0&&(!i||x[0]>b[i-1][0])))return empty;
+ const p=b.map(x=>x[4]),h=b.map(x=>x[2]),l=b.map(x=>x[3]),v=b.map(x=>x[5]),n=b.length,c=p.at(-1),prev=p.at(-2);
+ const ma=(k,off=0)=>n>=k+off?mean(p.slice(n-k-off,n-off)):null;
+ const roc=k=>n>k?(c/p[n-1-k]-1)*100:null;
+ const slope=ma(20,5)>0?(ma(20)/ma(20,5)-1)*100:null;
+ const ema=(a,k)=>{const out=[];let z=mean(a.slice(0,k));if(a.length<k)return out;out.push(z);for(const x of a.slice(k)){z+=(x-z)*2/(k+1);out.push(z)}return out};
+ const e12=ema(p,12),e26=ema(p,26),dif=e26.map((x,i)=>e12[i+14]-x),sig=ema(dif,9),hist=sig.map((x,i)=>dif[i+8]-x);
+ const difLast=dif.at(-1)??null,signal=sig.at(-1)??null,macdHist=hist.at(-1)??null,prevHist=hist.at(-2)??null;
+ let k=50,d=50,priorK=null,priorD=null;for(let i=8;i<n;i++){const hi=Math.max(...h.slice(i-8,i+1)),lo=Math.min(...l.slice(i-8,i+1)),rsv=hi>lo?(p[i]-lo)/(hi-lo)*100:50;priorK=k;priorD=d;k=(2*k+rsv)/3;d=(2*d+k)/3}
+ let gains=[],losses=[],tr=[],plus=[],minus=[],posFlow=[],negFlow=[],obv=[0];const tp=b.map(x=>(x[2]+x[3]+x[4])/3);
+ for(let i=1;i<n;i++){const delta=p[i]-p[i-1];gains.push(Math.max(0,delta));losses.push(Math.max(0,-delta));tr.push(Math.max(h[i]-l[i],Math.abs(h[i]-p[i-1]),Math.abs(l[i]-p[i-1])));const u=h[i]-h[i-1],z=l[i-1]-l[i];plus.push(u>z&&u>0?u:0);minus.push(z>u&&z>0?z:0);posFlow.push(tp[i]>tp[i-1]?tp[i]*v[i]:0);negFlow.push(tp[i]<tp[i-1]?tp[i]*v[i]:0);obv.push(obv.at(-1)+Math.sign(delta)*v[i])}
+ const wilder=(a,k)=>{if(a.length<k)return [];let x=mean(a.slice(0,k)),out=[x];for(const z of a.slice(k)){x=(x*(k-1)+z)/k;out.push(x)}return out};
+ const atrSeries=wilder(tr,14),plusSeries=wilder(plus,14),minusSeries=wilder(minus,14),dx=atrSeries.map((a,i)=>{const x=plusSeries[i],y=minusSeries[i];return a>0&&x+y>0?Math.abs(x-y)/(x+y)*100:0}),adx=wilder(dx,14).at(-1)??null,atr=atrSeries.at(-1)??null;
+ const g=wilder(gains,14).at(-1),loss=wilder(losses,14).at(-1),rsi=g===undefined?null:g+loss===0?50:100*g/(g+loss);
+ const recentTP=tp.slice(-20),tpMean=mean(recentTP),dev=mean(recentTP.map(x=>Math.abs(x-tpMean))),cci=n>=20?(dev>0?(tp.at(-1)-tpMean)/(.015*dev):0):null;
+ const pf=posFlow.slice(-14).reduce((s,x)=>s+x,0),nf=negFlow.slice(-14).reduce((s,x)=>s+x,0),mfi=n>=15?(pf+nf===0?50:100*pf/(pf+nf)):null;
+ const widthAt=(off)=>{const a=p.slice(n-20-off,n-off);if(a.length!==20)return null;const m=mean(a);return m>0?400*Math.sqrt(mean(a.map(x=>(x-m)**2)))/m:null};
+ const bbWidth=n>=20?widthAt(0):null,bbPrior=n>=40?Array.from({length:20},(_,i)=>widthAt(i+1)):[],bbSqueeze=bbPrior.length===20&&bbWidth<=Math.min(...bbPrior)*1.15;
+ const prevHigh=n>=21?Math.max(...h.slice(-21,-1)):null,prevLow=n>=21?Math.min(...l.slice(-21,-1)):null;
+ const vr=n>=21&&mean(v.slice(-21,-1))>0?v.at(-1)/mean(v.slice(-21,-1)):null;
+ const returns=p.slice(1).map((z,i)=>(z/p[i]-1)*100),r20=returns.slice(-20),vol20=r20.length===20?Math.sqrt(mean(r20.map(x=>x*x))):null;
+ let peak=0,dd=0;for(const z of p.slice(-60)){peak=Math.max(peak,z);dd=Math.min(dd,(z/peak-1)*100)}
+ const a=b.at(-1),z=b.at(-2),y=b.at(-3),bull=x=>x&&x[4]>x[1],bear=x=>x&&x[4]<x[1],body=x=>Math.abs(x[4]-x[1]);
+ const soldiers=!!(y&&bull(y)&&bull(z)&&bull(a)&&y[4]<z[4]&&z[4]<a[4]&&z[1]>=y[1]&&z[1]<=y[4]&&a[1]>=z[1]&&a[1]<=z[4]);
+ const engulf=!!(z&&bear(z)&&bull(a)&&a[1]<=z[4]&&a[4]>=z[1]);
+ const morning=!!(y&&bear(y)&&body(z)<=body(y)*.35&&bull(a)&&a[4]>=(y[1]+y[4])/2&&Math.max(z[1],z[4])<=(y[1]+y[4])/2);
+ let doubleBottom=false;if(n>=30){const q=p.slice(-30,-1);for(let i=2;i<q.length-7&&!doubleBottom;i++){if(q[i]>q[i-1]||q[i]>q[i+1])continue;for(let j=i+5;j<q.length-1;j++){if(q[j]>q[j-1]||q[j]>q[j+1]||Math.abs(q[j]/q[i]-1)>.035)continue;const neck=Math.max(...q.slice(i+1,j));if(neck>=Math.max(q[i],q[j])*1.04&&c>neck){doubleBottom=true;break}}}}
+ const boxBreak=n>=21&&c>prevHigh&&prevHigh/prevLow<=1.22;
+ const flagBreak=n>=31&&p[n-6]/p[n-26]>1.08&&Math.max(...h.slice(-6,-1))/Math.min(...l.slice(-6,-1))<1.08&&c>Math.max(...h.slice(-6,-1));
+ return {history:n,ma5:ma(5),ma10:ma(10),ma20:ma(20),ma60:ma(60),ma120:ma(120),slope,adx,dif:difLast,signal,macdHist,prevHist,k:n>=12?k:null,d:n>=12?d:null,kCross:n>=13&&priorK<=priorD&&k>d,rsi,cci,roc:roc(10),ret5:roc(5),ret20:roc(20),vr,obvDelta:n>=11?obv.at(-1)-obv.at(-11):null,mfi,volumeBreak:n>=21&&v.at(-1)>Math.max(...v.slice(-21,-1)),divergence:n>=11&&c<p[n-11]&&obv.at(-1)>obv.at(-11),soldiers,engulf,morning,doubleBottom,boxBreak,flagBreak,bbWidth,bbSqueeze,atr,atrPct:atr===null?null:atr/c*100,drawdown:n>=60?dd:null,vol20,extension:ma(20)>0?(c/ma(20)-1)*100:null,priorHigh:prevHigh,priorLow:prevLow,pullback:n>=10&&Math.min(...l.slice(-6,-1))<=ma(10)*1.025&&c>ma(10)&&c>prev};
+}
+function strategySignals(x,t,relative){
+ const {r,inst,five,ten,twenty,ratio,rev,v,sector}=x,c=r.close;
+ const gt=(a,b)=>finite(a)&&finite(b)&&a>b,ge=(a,b)=>finite(a)&&finite(b)&&a>=b,le=(a,b)=>finite(a)&&finite(b)&&a<=b,band=(a,l,h)=>ge(a,l)&&le(a,h);
+ const cross=finite(t.macdHist)&&finite(t.prevHist)&&t.macdHist>t.prevHist;
+ const checks=[
+ [STRATEGIES[0],gt(t.ma5,t.ma10)&&gt(t.ma10,t.ma20),[gt(c,t.ma20),gt(t.slope,0),ge(t.adx,20),band(t.rsi,48,78),gt(t.macdHist,0)]],
+ [STRATEGIES[1],t.kCross||t.engulf||t.morning||t.doubleBottom||t.divergence,[band(t.rsi,32,62),cross,gt(c,t.ma5),gt(t.obvDelta,0)||gt(t.mfi,45),ge(r.pct,0)]],
+ [STRATEGIES[2],t.boxBreak||t.flagBreak,[ge(t.vr,1.3),gt(t.obvDelta,0),band(t.rsi,50,80),le(t.extension,15),gt(t.roc,0)]],
+ [STRATEGIES[3],!!five&&five.total>0&&five.positive>=3,[gt(inst?.total,0),gt(ten?.total,0),ge(ratio,1),band(t.extension,-8,10),gt(t.obvDelta,0)]],
+ [STRATEGIES[4],gt(t.ma20,t.ma60)&&t.pullback,[gt(t.slope,0),gt(c,t.ma10),cross,band(t.rsi,45,70),le(t.extension,10)]],
+ [STRATEGIES[5],gt(rev?.yoy,0)&&gt(t.ma20,t.ma60),[gt(rev?.mom,0),band(v?.pe,0.01,60),gt(t.ret20,0),gt(relative,0),!!sector?.strong]],
+ [STRATEGIES[6],t.bbSqueeze&&gt(c,t.ma20),[cross,ge(t.vr,1),gt(t.obvDelta,0),band(t.rsi,45,72),le(t.atrPct,5)]],
+ [STRATEGIES[7],le(t.vol20,2.8)&&gt(t.ma20,t.ma60)&&!!five&&five.total>0,[gt(rev?.yoy,0),le(t.atrPct,3),ge(t.drawdown,-12),band(t.extension,0,8),band(v?.pe,0.01,35)]]
+ ];
+ return checks.filter(([,core,flags])=>core&&flags.filter(Boolean).length>=4).map(([name,,flags])=>({name,score:60+flags.filter(Boolean).length*8})).sort((a,b)=>b.score-a.score||STRATEGIES.indexOf(a.name)-STRATEGIES.indexOf(b.name));
+}
+
 function build(data,research,credit,risk,minLots=1000){
 minLots=normalizeLots(minLots);const minShares=minLots*1000;
 const marketDates=(data.stocks.find(r=>r.code==='0050')?.bars||[]).map(b=>b[0]);
@@ -87,8 +141,21 @@ const combined=[...watch,...pending];
  const displayPicks=[],displaySeen=new Set(),displaySectors=new Map();function addDisplay(x,category){const k=sectorKey(x);if(displayPicks.length>=10||displaySeen.has(x.r.code)||(displaySectors.get(k)||0)>=3)return;displayPicks.push({...x,category});displaySeen.add(x.r.code);displaySectors.set(k,(displaySectors.get(k)||0)+1)}
  for(const x of displayReserve)addDisplay(x,x.guard.verified?'stable':'pending-stable');for(const x of combined.slice().sort(candidateSort))addDisplay(x,x.guard.verified?(x.strict?'strict':x.stable?'balanced':'turnaround'):'pending');
  const displayAll=[...displayPicks,...combined.slice().sort(candidateSort).filter(x=>!displaySeen.has(x.r.code)).map(x=>({...x,category:x.guard.verified?(x.strict?'strict':x.stable?'balanced':'turnaround'):'pending'}))];
- const diagnostics={display:displayPicks.length,displayStable:displayPicks.filter(x=>['stable','pending-stable'].includes(x.category)).length,scanned:all.length,verified:all.filter(x=>x.guard.verified&&!x.guard.blocked).length,pending:pending.length,eligible:watch.length,formal:formal.length,qualityExcluded:watch.length-formal.length,stable:picks.filter(x=>x.category==='stable').length,concentrationSkipped:formal.length-picks.length};
-return {assess,strict,watch,formal,pending,picks,displayPicks,displayAll,diagnostics,minLots,sectors:[...sectorMap.values()].sort((a,b)=>Number(b.strong)-Number(a.strong)||(b.relative??-Infinity)-(a.relative??-Infinity)),benchmark,marketWeak:marketIsWeak(),excluded:all.filter(x=>x.guard.blocked).length};
+ // Independent experimental research pool: never modifies official picks or portfolio.
+const multiAll=[];
+for(const x of all){
+ const r=x.r,b=r.bars||[],d=b.map(z=>z[0]),tail=marketDates.slice(-30);
+ if(!x.guard.verified||x.guard.blocked||research?.market_date!==data.date||!x.inst||x.inst.total<=0||!(x.inst.foreign>0||x.inst.trust>0)||x.checks[2][1]!==true||x.checks[5][1]!==true||tail.length<30||d.slice(-30).join('|')!==tail.join('|')||b.at(-1)?.[4]!==r.close||!finite(r.pct)||r.pct<-5||r.pct>7)continue;
+ const t=indicators(b);if(t.history<30||!finite(t.vol20)||t.vol20>6.5||!finite(t.atrPct)||t.atrPct>8||!finite(t.extension)||t.extension>18)continue;
+ const rel=ret5(r),relative=finite(rel)&&finite(benchmark)?rel-benchmark:null;
+ const strategies=strategySignals(x,t,relative);
+ if(strategies.length)multiAll.push({...x,technical:t,relative,strategies,strategyScore:strategies[0].score,category:'multi'});
 }
-return {build,normalizeLots,VOLUME_TIERS,VERSION};
+multiAll.sort((a,b)=>b.strategyScore-a.strategyScore||b.strategies.length-a.strategies.length||b.quality-a.quality||a.r.code.localeCompare(b.r.code));
+const multiPicks=[],multiSectors=new Map();for(const x of multiAll){const k=sectorKey(x);if(multiPicks.length>=10)break;if((multiSectors.get(k)||0)>=3)continue;multiPicks.push(x);multiSectors.set(k,(multiSectors.get(k)||0)+1)}
+const strategyCounts=STRATEGIES.map(name=>({name,count:multiAll.filter(x=>x.strategies.some(s=>s.name===name)).length}));
+const diagnostics={display:displayPicks.length,displayStable:displayPicks.filter(x=>['stable','pending-stable'].includes(x.category)).length,scanned:all.length,verified:all.filter(x=>x.guard.verified&&!x.guard.blocked).length,pending:pending.length,eligible:watch.length,formal:formal.length,qualityExcluded:watch.length-formal.length,stable:picks.filter(x=>x.category==='stable').length,concentrationSkipped:formal.length-picks.length};
+return {assess,strict,watch,formal,pending,picks,displayPicks,displayAll,multiAll,multiPicks,strategyCounts,diagnostics,minLots,sectors:[...sectorMap.values()].sort((a,b)=>Number(b.strong)-Number(a.strong)||(b.relative??-Infinity)-(a.relative??-Infinity)),benchmark,marketWeak:marketIsWeak(),excluded:all.filter(x=>x.guard.blocked).length};
+}
+return {build,indicators,strategySignals,STRATEGIES,normalizeLots,VOLUME_TIERS,VERSION};
 });

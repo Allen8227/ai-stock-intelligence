@@ -5,11 +5,11 @@ const fs=require('fs'),path=require('path'),assert=require('assert');
 const site=path.join(__dirname,'../site'),engine=require('../site/selection.js');
 const read=n=>JSON.parse(fs.readFileSync(path.join(site,n),'utf8'));
 const horizons=[1,3,5,20];
-function performance(entry,calendar,bars,benchmark){
+function performance(entry,calendar,bars,benchmark,windows=horizons){
  const days=calendar.filter(d=>d>entry.date),lookup=new Map(bars.map(x=>[x[0],x])),baseMap=new Map(benchmark.map(x=>[x[0],x]));
  const start=days[0],first=lookup.get(start),base=baseMap.get(start);
  const result={...(entry.performance||{})};
- for(const n of horizons){
+ for(const n of windows){
   if(result[n]?.state==='observed')continue;
   if(days.length<n){if(!result[n])result[n]={state:'pending'};continue}
   const end=days[n-1],last=lookup.get(end),b=baseMap.get(end);
@@ -33,6 +33,13 @@ function run(){
   const entries=selection.picks.map((x,i)=>pick(x,i+1,x.strict?'strict':'watch'));
   store.days.push({date:data.date,created:now.toISOString(),version:engine.VERSION,min_lots:minLots,formal_count:selection.formal.length,strict_count:selection.strict.length,watch_count:selection.watch.filter(x=>!x.strict).length,entries});
  }
+ store.strategy_days=Array.isArray(store.strategy_days)?store.strategy_days:[];
+ if(ready)for(const {minLots,selection} of models){
+  if(store.strategy_days.some(x=>x.date===data.date&&x.min_lots===minLots))continue;
+  store.strategy_days.push({date:data.date,min_lots:minLots,created:now.toISOString(),entries:selection.multiPicks.map(x=>({date:data.date,code:x.r.code,name:x.r.name,strategy:x.strategies[0].name,strategies:x.strategies.map(s=>s.name),score:x.strategyScore,signal_close:x.r.close,performance:{}}))});
+ }
+ for(const d of store.strategy_days)for(const entry of d.entries)if(calendar.includes(entry.date))entry.performance=performance(entry,calendar,byCode.get(entry.code)?.bars||[],b,[1,3,5,10,20]);
+ const strategyDates=new Set([...new Set(store.strategy_days.map(x=>x.date))].sort().slice(-120));store.strategy_days=store.strategy_days.filter(x=>strategyDates.has(x.date));
  for(const d of store.days)for(const entry of d.entries){if(!calendar.includes(entry.date))continue;entry.performance=performance(entry,calendar,byCode.get(entry.code)?.bars||[],b)}
  const keepDates=new Set([...new Set(store.days.map(x=>x.date))].sort().slice(-120));
  store.days=store.days.filter(x=>keepDates.has(x.date)).sort((a,b)=>a.date.localeCompare(b.date)||(a.min_lots??0)-(b.min_lots??0));store.version=engine.VERSION;
