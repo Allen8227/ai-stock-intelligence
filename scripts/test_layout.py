@@ -155,11 +155,23 @@ window.addEventListener('load',()=>{
  if(innerWidth<=900){const rect=$('detailModal').getBoundingClientRect(),outer=$('detail').getBoundingClientRect(),vw=document.documentElement.clientWidth,vh=document.documentElement.clientHeight;if(Math.abs(rect.width-outer.width)>2||Math.abs(rect.height-outer.height)>2||Math.abs(outer.width-vw)>2||Math.abs(outer.height-vh)>2||Math.abs(rect.left)>2||Math.abs(rect.top)>2)throw Error('Mobile detail not full screen '+JSON.stringify({rect:[rect.width,rect.height,rect.left,rect.top],outer:[outer.width,outer.height],viewport:[vw,vh],inner:[innerWidth,innerHeight]}))}
  const bb=$('chartBands');bb.checked=true;bb.dispatchEvent(new Event('change'));if(!graph.querySelector('[data-band]')||!$('volumeChart').querySelector('[data-chart-cursor]'))throw Error('Chart bands and volume synchronization');bb.checked=false;bb.dispatchEvent(new Event('change'));
  if(!$('volumeInfo').textContent.includes('張'))throw Error('Volume readout');
+ $('chartTheme').click();if(!$('detail').classList.contains('chartLight'))throw Error('Light chart theme');$('chartTheme').click();
+ const quoteFixture={...sourceRow,date:bars.at(-1)[0],bars},oldMode=data.mode,oldResearch=research;
+ data={...data,mode:'live'};research={records:{news_twse:[{code:'2330',date:bars.at(-1)[0],time:'180000',title:'月營收公告'},{code:'2330',date:'2099-01-01',time:'180000',title:'Future'}],ownership:{'2330':[{date:'2026-08-07',small50:20,large400:60,large1000:50},{date:'2026-08-14',small50:19,large400:61,large1000:51}]}}};
+ candleChart(graph,quoteFixture);if(!graph.querySelector('[data-event-marker]')||!$('chartEventList').textContent.includes('月營收公告')||$('chartEventList').textContent.includes('Future'))throw Error('Official event marker or future exclusion');
+ $('chartEvents').checked=false;$('chartEvents').dispatchEvent(new Event('change'));if(graph.querySelector('[data-event-marker]'))throw Error('Event toggle');$('chartEvents').checked=true;$('chartEvents').dispatchEvent(new Event('change'));
+ if(!ownershipDetail(quoteFixture).includes('超過400張'))throw Error('Ownership summary');
+ data={...data,mode:oldMode};research=oldResearch;chartQuote=data.stocks.find(r=>r.code==='2330');candleChart(graph,chartQuote);
+ const model=comparableStockSeries([{code:'2330',name:'A',quote:quoteFixture},{code:'2317',name:'B',quote:{...quoteFixture,bars:bars.map(b=>[b[0],...b.slice(1,5).map(x=>x*2),b[5]])}}],20);
+ if(!model||model.days.length!==20||model.sets.some(s=>s.points[0].value!==0)||Math.abs(model.sets[0].points.at(-1).value-model.sets[1].points.at(-1).value)>1e-8)throw Error('Common date normalized comparisons');
+ if(comparableStockSeries([{code:'2330',quote:quoteFixture},{code:'2317',quote:{...quoteFixture,date:'2020-01-01'}}],20)!==null)throw Error('Stale quote comparison');
  const prefs=JSON.parse(localStorage.getItem('stock.chart.preferences'));if(prefs.period!=='day'||prefs.indicator!=='momentum')throw Error('Chart preferences');
 
  $('detailBackSearch').click();$('globalQuery').value='2330';renderGlobalSearch();const result=$('globalResults').querySelector('[data-search-code="2330"]');if(!result)throw Error('Search result');result.click();
  $('detailBackSearch').click();if(!$('recentStocks').querySelector('[data-search-code="2330"]'))throw Error('Recent search missing');$('clearRecentSearch').click();if(recentSearches().length)throw Error('Clear recent search');$('globalClose').click();if(!$('detail').classList.contains('open'))throw Error('Search back to stock');
- const hadWatch=watch.has('2330');watch.add('2330');go('watch');if(!$('watchTable').querySelector('.watchSpark'))throw Error('Watchlist sparkline');if(!hadWatch)watch.delete('2330');
+ const hadWatch=watch.has('2330');watch.add('2330');go('watch');if(!$('watchTable').querySelector('.watchSpark'))throw Error('Watchlist sparkline');
+ if(!setWatchGroup('2330',1))throw Error('Group save');document.querySelector('[data-watch-group="1"]').click();if(!$('watchTable').querySelector('[data-watch-assign="2330"]'))throw Error('Watch group filtering');$('watchGroupName').value='測試名單';$('watchGroupRename').click();if(!watchGroupPrefs().names.includes('測試名單'))throw Error('Group rename');
+ setWatchGroup('2330',0);document.querySelector('[data-watch-group="0"]').click();if(!hadWatch)watch.delete('2330');
  $('closeDetail').click();data=savedData;selectionCache=null;go('home');
  const originalData=data,originalResearch=research;
  data={...data,mode:'live'};research={records:{master_twse:{'2330':{sector:'半導體',name:'台積電'},'1111':{sector:'水泥',name:'測試公司'}},search_funds_twse:{'00919':{code:'00919',name:'測試基金',market:'TWSE',date:data.date,close:20,volume:10,pct:1}}}};

@@ -1,7 +1,8 @@
 """V1.3: public company metadata, monthly revenue, valuation and announcements.
 Independent of trading history. Source failures retain previously verified data with explicit status.
 """
-import json, re, argparse, csv, io, urllib.request
+import json, re, argparse, csv, io, urllib.request, math
+from datetime import date, timedelta
 from html.parser import HTMLParser
 from update import SITE, get, number, now, date_of, save_json
 import update as market
@@ -158,6 +159,49 @@ def fund_quotes(date,key,prior):
     except Exception as e:
         return previous,{'ok':False,'date':oldstatus.get('date'),'count':len(previous),'current_count':sum(x.get('date')==date for x in previous.values()),'fetched':oldstatus.get('fetched'),'source':url,'error':str(e)[:180]}
 
+TDCC='https://openapi.tdcc.com.tw/v1/opendata/1-5'
+def merge_announcements(old,current,today):
+    cutoff=(date.fromisoformat(today)-timedelta(days=180)).isoformat()
+    records={}
+    for n in [*(old if isinstance(old,list) else []),*current]:
+        if cutoff<=n.get('date','')<=today and n.get('code') and n.get('title'):
+            records[(n['code'],n['date'],n.get('time',''),n['title'])]=n
+    return sorted(records.values(),key=lambda x:(x['date'],x.get('time','')),reverse=True)[:6000]
+def ownership_snapshot(rows,today):
+    grouped={}
+    for r in rows:
+        c=code(r); d=dateval(first(r,'資料日期','DataDate','Date')); level=number(first(r,'持股分級','HoldingLevel','ShareholdingLevel'))
+        proportion=number(first(r,'占集保庫存數比例%','佔集保庫存數比例%','占集保庫存數比例','Proportion','Percentage'))
+        if not re.fullmatch(r'[1-9][0-9]{3}',c) or not d or d>today or level not in range(1,16) or proportion is None or not math.isfinite(proportion) or not 0<=proportion<=100:continue
+        key=(d,c); levels=grouped.setdefault(key,{})
+        if level in levels and levels[level]!=proportion:levels[0]=None
+        levels[level]=proportion
+    if not grouped:raise ValueError('TDCC schema or date not recognized')
+    latest=max(d for d,c in grouped)
+    out={}
+    for (d,c),levels in grouped.items():
+        if d!=latest or set(levels)!=set(range(1,16)) or not 90<=sum(levels.values())<=101:continue
+        out[c]={'date':d,'small50':round(sum(levels[i] for i in range(1,9)),4),'large400':round(sum(levels[i] for i in range(12,16)),4),'large1000':levels[15]}
+    return latest,out
+def ownership_data(prior):
+    old=prior.get('records',{}).get('ownership',{})
+    if not isinstance(old,dict):old={}
+    prev=prior.get('status',{}).get('ownership',{})
+    today=now().date().isoformat()
+    if prev.get('ok') and str(prev.get('fetched',''))[:10]==today and old:return old,prev
+    try:
+        rows=get(TDCC)
+        if not isinstance(rows,list):raise ValueError('TDCC non-list response')
+        d,parsed=ownership_snapshot(rows,today)
+        if len(parsed)<500:raise ValueError('TDCC insufficient verified coverage '+str(len(parsed)))
+        result=dict(old)
+        for c,v in parsed.items():
+            hist={q['date']:q for q in old.get(c,[]) if q.get('date')<=today}
+            hist[d]=v;result[c]=[hist[k] for k in sorted(hist)[-12:]]
+        return result,{'ok':True,'date':d,'count':len(parsed),'fetched':now().isoformat(timespec='seconds'),'source':TDCC}
+    except Exception as exc:
+        return old,{'ok':False,'date':prev.get('date'),'count':prev.get('count',0),'fetched':prev.get('fetched'),'source':TDCC,'error':str(exc)[:180]}
+
 def run():
     path=SITE/'research.json'
     prior=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
@@ -188,6 +232,9 @@ def run():
             records[key]=prior.get('records',{}).get(key,[] if key.startswith('news') else {})
             prev=prior.get('status',{}).get(key,{})
             status[key]={'ok':False,'count':len(records[key]),'fetched':prev.get('fetched'),'source':url,'error':str(e)[:180]}
+        if key.startswith('news_'):
+            records[key]=merge_announcements(prior.get('records',{}).get(key,[]),records[key],now().date().isoformat())
+            status[key]['count']=len(records[key])
         if key.startswith('revenue_'):
             old=prior.get('records',{}).get(key,{})
             current=records[key] if status[key]['ok'] else {}
@@ -209,6 +256,8 @@ def run():
         k='search_funds_'+key
         records[k],status[k]=fund_quotes(market_date,key,prior)
         print(k,status[k],flush=True)
+    records['ownership'],status['ownership']=ownership_data(prior)
+    print('ownership',status['ownership'],flush=True)
     save_json(path,{'version':'1.3','market_date':market_date,'updated':now().isoformat(timespec='seconds'),'records':records,'status':status})
 def selftest():
     m=master([{'公司代號':'2330','產業別':'24','出表日期':'1151207','已發行普通股數或TDR原股發行股數':'1,000'}])
@@ -236,7 +285,14 @@ def selftest():
     try:parse_month_html(raw,'2026-10');assert False
     except ValueError:pass
     assert merge_revenue(parsed,{'2330':{'period':'2026-10'}})['2330']['period']=='2026-11'
-    print('Research metadata and monthly fallback tests passed')
+    tdcc=[{'資料日期':'20261204','證券代號':'2330 ','持股分級':str(i),'占集保庫存數比例%':str(5 if i<15 else 30)} for i in range(1,16)]
+    d,hold=ownership_snapshot(tdcc,'2026-12-10')
+    assert d=='2026-12-04' and hold['2330']['small50']==40 and hold['2330']['large400']==45 and hold['2330']['large1000']==30
+    assert not ownership_snapshot(tdcc[:-1],'2026-12-10')[1]
+    n={'code':'2330','date':'2026-12-04','time':'120000','title':'測試公告'}
+    assert merge_announcements([n],[n],'2026-12-10')==[n]
+    assert not merge_announcements([dict(n,date='2020-01-01')],[],'2026-12-10')
+    print('Research metadata, ownership and announcement archive tests passed')
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--self-test',action='store_true');a=p.parse_args()
     selftest() if a.self_test else run()
