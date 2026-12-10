@@ -55,7 +55,7 @@ class ReportParser(HTMLParser):
             self.row.append(' '.join(self.cell).strip());self.cell=None
         if tag=='tr' and self.row is not None:
             self.rows.append(self.row);self.row=None;self.cell=None
-def report_parse(html,key,date):
+def report_parse(html,key,date,as_of=None):
     p=ReportParser();p.feed(html);body=' '.join(p.text)
     notice=key=='notice_twse'
     heading='公布注意有價證券資訊' if notice else '公布處置有價證券資訊'
@@ -67,8 +67,14 @@ def report_parse(html,key,date):
     if len(ds)<2 or not ds[0]<=date<=ds[1]:raise ValueError('Official report date mismatch')
     if notice and (ds[0]!=date or ds[1]!=date):raise ValueError('Notice query not exact day')
     if not notice:
-        stamp=re.search(r'資訊更新日期\s*[：:]\s*(\d{3,4}[/.-]\d{1,2}[/.-]\d{1,2})',body)
-        if not stamp or parsedate(stamp.group(1))!=date:raise ValueError('Disposition report update day unverified')
+        stamp=re.search(r'資訊更新日期\s*[：:]\s*(\d{3,4}[/.-]\d{1,2}[/.-]\d{1,2})',date_text(body))
+        published=parsedate(stamp.group(1)) if stamp else None
+        local=as_of or now()
+        next_day=(dt.date.fromisoformat(date)+dt.timedelta(days=1)).isoformat()
+        # A dated report refreshed after midnight may still cover the preceding trading session.
+        # Never infer completeness from a missing stamp, older report or an arbitrary later day.
+        cross_midnight=published==next_day and local.date().isoformat()==next_day and local.time()<dt.time(8,45)
+        if published!=date and not cross_midnight:raise ValueError('Disposition report update day unverified')
         if ds[1]<=date:raise ValueError('Disposition range does not cover upcoming day')
     rows=[];header=False
     for row in p.rows:
@@ -216,6 +222,11 @@ def selftest():
     except ValueError:pass
     disposition='<h2>公布處置有價證券資訊 (115/12/07 至 115/12/08) 資訊更新日期：115/12/07</h2><table><tr><th>編號</th><th>公布日期</th><th>證券代號</th></tr><tr><td>1</td><td>*115/12/04</td><td>2330</td><td>測試</td><td>1</td><td>條件</td><td>115/12/07～115/12/10</td><td>措施</td><td>內容</td></tr></table>'
     assert '2330' in report_parse(disposition,'disposal_twse','2026-12-07')[0]
+    midnight=disposition.replace('資訊更新日期：115/12/07','資訊更新日期：115年12月08日')
+    assert '2330' in report_parse(midnight,'disposal_twse','2026-12-07',dt.datetime(2026,12,8,0,30))[0]
+    for invalid in [dt.datetime(2026,12,7,23,59),dt.datetime(2026,12,8,8,45),dt.datetime(2026,12,9,0,30)]:
+        try:report_parse(midnight,'disposal_twse','2026-12-07',invalid);assert False
+        except ValueError:pass
     r=[{'Code':'2330','Date':'1151207','DispositionPeriod':'115/12/08～115/12/14'}]
     assert parse(r,'disposal_twse','2026-12-07')[0]['2330']['end']=='2026-12-14'
     assert parse([{'Code':'2330','Date':'1151204'}],'notice_twse','2026-12-07')[0]=={}

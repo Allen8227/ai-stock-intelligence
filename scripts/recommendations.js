@@ -19,6 +19,13 @@ function performance(entry,calendar,bars,benchmark,windows=horizons){
  }
  return result
 }
+function sessionDateMatches(date,now){
+ const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
+ const p=Object.fromEntries(parts.map(x=>[x.type,x.value])),today=p.year+'-'+p.month+'-'+p.day;
+ if(date===today)return true;
+ const previous=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+ return date===previous&&(Number(p.hour)*60+Number(p.minute)<525);
+}
 function run(){
  const data=read('data.json'),research=read('research.json'),credit=read('credit.json'),risk=read('risk.json');
  const file=path.join(site,'recommendations.json'),store=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{version:engine.VERSION,days:[]};
@@ -26,7 +33,7 @@ function run(){
  const b=data.stocks.find(r=>r.code==='0050')?.bars||[],calendar=b.map(x=>x[0]),byCode=new Map(data.stocks.map(r=>[r.code,r]));
  const models=engine.VOLUME_TIERS.map(minLots=>({minLots,selection:engine.build(data,research,credit,risk,minLots)}));
  const selection=models[0].selection;
- const ready=data.mode==='live'&&!data.status?.simulation_pending&&data.date===today&&credit.date===data.date&&risk.date===data.date&&research.market_date===data.date&&['inst_twse','inst_tpex','margin_twse','margin_tpex'].every(k=>credit.status?.[k]?.ok===true&&credit.status[k].date===data.date)&&['master_twse','master_tpex','revenue_twse','revenue_tpex'].every(k=>research.status?.[k]?.ok)&&['notice_twse','notice_tpex','disposal_twse','disposal_tpex'].every(k=>risk.status?.[k]?.ok===true&&risk.status?.[k]?.date_confirmed===true);
+ const ready=data.mode==='live'&&!data.status?.simulation_pending&&sessionDateMatches(data.date,now)&&credit.date===data.date&&risk.date===data.date&&research.market_date===data.date&&['inst_twse','inst_tpex','margin_twse','margin_tpex'].every(k=>credit.status?.[k]?.ok===true&&credit.status[k].date===data.date)&&['master_twse','master_tpex','revenue_twse','revenue_tpex'].every(k=>research.status?.[k]?.ok)&&['notice_twse','notice_tpex','disposal_twse','disposal_tpex'].every(k=>risk.status?.[k]?.ok===true&&risk.status?.[k]?.date_confirmed===true);
  if(ready)for(const {minLots,selection} of models){
   if(store.days.some(x=>x.date===data.date&&x.min_lots===minLots&&x.version===engine.VERSION))continue;
   const pick=(x,rank,tier)=>({date:data.date,code:x.r.code,name:x.r.name,market:x.r.market,rank,tier,category:x.category||tier,vol20:x.vol20??null,min_lots:minLots,volume_shares:x.r.volume,signal_close:x.r.close,score:x.total,quality:x.quality,sector:x.industry?.sector||null,sector_strong:x.sector?.strong??null,formal_quality_verified:x.formalEligible===true,risk_verified:x.guard.verified,reasons:x.reasons,strategies:(x.strategies||[]).map(s=>s.name),strategy_score:x.strategyScore??null,rs20:x.rs20??null,rs60:x.rs60??null,factor_score:x.factorScore??null,factor_coverage:x.factorCoverage??0,strategy_formal:x.strategyFormal===true,legacy_formal:x.legacyFormal===true,advanced_checks:(x.advancedChecks||[]).map(([name,passed])=>({name,passed})),checks:x.checks.map(([name,passed])=>({name,passed})),performance:{}});
@@ -48,6 +55,7 @@ function run(){
  console.log('Recommendation archive',store.latest,'days',store.days.length);
 }
 function selftest(){
+ assert(sessionDateMatches('2026-12-10',new Date('2026-12-10T16:54:00Z')));assert(!sessionDateMatches('2026-12-10',new Date('2026-12-11T00:45:00Z')));assert(!sessionDateMatches('2026-12-09',new Date('2026-12-10T16:54:00Z')));
  const c=['2026-12-07','2026-12-08','2026-12-09','2026-12-10'];
  const b=[[c[0],90,100,85,100,1],[c[1],110,120,105,115,1],[c[2],115,120,110,118,1],[c[3],119,125,115,121,1]];
  const x=performance({date:c[0]},c,b,b);assert.equal(x[1].return_pct,4.55);assert.equal(x[3].return_pct,10);assert.equal(x[5].state,'pending');assert.equal(x[3].excess_pct,0);
