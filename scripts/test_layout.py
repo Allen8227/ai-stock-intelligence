@@ -138,6 +138,23 @@ window.addEventListener('load',()=>{
  if(chartWindow.count>=beforeZoom||chartWindow.start<0||chartWindow.start+chartWindow.count>chartContext.full.length)throw Error('Touch pinch zoom bounds');
  pointer('pointerup',2,.9);pointer('pointerup',1,.35);
  if(chartPointers.size!==0)throw Error('Stuck touch pointers');
+ // Six distinct detail tabs, synchronized chart controls and genuine OHLC aggregation.
+ for(const k of ['overview','technical','chips','fundamental','diagnosis','chart']){
+   document.querySelector('[data-detail-tab="'+k+'"]').click();
+   const ids=['detailOverview','detailCharts','detail-technical','detail-chips','detail-fundamental','detail-diagnosis'];
+   if(ids.filter(id=>!$(id).hidden).length!==1)throw Error('Detail tabs overlap '+k);
+   if(document.querySelector('[data-detail-tab="'+k+'"]').getAttribute('aria-selected')!=='true')throw Error('Detail tab aria '+k);
+ }
+ const days=aggregateChartBars(bars,'day'),weeks=aggregateChartBars(bars,'week'),months=aggregateChartBars(bars,'month');
+ const total=xs=>xs.reduce((n,b)=>n+b[5],0);
+ if(weeks.length>=days.length||months.length>=weeks.length||total(days)!==total(weeks)||total(days)!==total(months)||weeks[0][1]!==days[0][1]||months.at(-1)[4]!==days.at(-1)[4])throw Error('OHLC aggregation');
+ for(const p of ['week','month','day']){document.querySelector('[data-period="'+p+'"]').click();if(chartContext.full.length!==aggregateChartBars(bars,p).length)throw Error('Chart period '+p)}
+ for(const mode of ['volume','macd','kd','rsi','dmi','obv','atr','bb','momentum']){$('indicatorSelect').value=mode;$('indicatorSelect').dispatchEvent(new Event('change'));if(!$('trendChart').innerHTML||chartIndicator!==mode)throw Error('Indicator '+mode)}
+ const ma=document.querySelector('[data-chart-ma="5"]');ma.checked=false;ma.dispatchEvent(new Event('change'));if(chartMAs.has(5))throw Error('MA toggle');ma.checked=true;ma.dispatchEvent(new Event('change'));
+ $('chartFocus').click();if(!$('detail').classList.contains('chartFocus'))throw Error('Chart focus');$('chartFocus').click();
+ if(innerWidth<=900){const rect=$('detail').querySelector('.modal').getBoundingClientRect();if(rect.width<innerWidth-3||rect.height<innerHeight-3)throw Error('Mobile detail not full screen')}
+ const prefs=JSON.parse(localStorage.getItem('stock.chart.preferences'));if(prefs.period!=='day'||prefs.indicator!=='momentum')throw Error('Chart preferences');
+
  $('closeDetail').click();data=savedData;selectionCache=null;go('home');
  const originalData=data,originalResearch=research;
  data={...data,mode:'live'};research={records:{master_twse:{'2330':{sector:'半導體',name:'台積電'},'1111':{sector:'水泥',name:'測試公司'}},search_funds_twse:{'00919':{code:'00919',name:'測試基金',market:'TWSE',date:data.date,close:20,volume:10,pct:1}}}};
