@@ -64,7 +64,7 @@ def report_parse(html,key,date,as_of=None):
     range_text=match.group(1)
     range_text=re.sub(r'(\d{3,4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日',r'\1/\2/\3',range_text)
     ds=dates_in(range_text)
-    if len(ds)<2 or not ds[0]<=date<=ds[1]:raise ValueError('Official report date mismatch')
+    if len(ds)<2 or ds[0]!=date or ds[1]<date:raise ValueError('Official report date mismatch')
     if notice and (ds[0]!=date or ds[1]!=date):raise ValueError('Notice query not exact day')
     if not notice:
         stamp=re.search(r'資訊更新日期\s*[：:]\s*(\d{3,4}[/.-]\d{1,2}[/.-]\d{1,2})',date_text(body))
@@ -96,10 +96,17 @@ def report_fetch(key,date):
     end=(dt.date.fromisoformat(date)+dt.timedelta(days=1)).isoformat()
     path='notice' if key=='notice_twse' else 'punish'
     params={'response':'html','startDate':date.replace('-',''),'endDate':(date if path=='notice' else end).replace('-','')}
-    url='https://www.twse.com.tw/announcement/'+path+'?'+urllib.parse.urlencode(params)
-    req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 TaiwanMarketResearch/1.0','Accept':'text/html'})
-    with urllib.request.urlopen(req,timeout=25) as f:html=f.read().decode('utf-8-sig')
-    return (*report_parse(html,key,date),url)
+    errors=[]
+    # Both official report routes must independently pass the same date and row validation.
+    for route in ('/rwd/zh/announcement/','/announcement/'):
+        url='https://www.twse.com.tw'+route+path+'?'+urllib.parse.urlencode(params)
+        try:
+            req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 TaiwanMarketResearch/1.0','Accept':'text/html','Cache-Control':'no-cache'})
+            with urllib.request.urlopen(req,timeout=25) as f:html=f.read().decode('utf-8-sig')
+            return (*report_parse(html,key,date),url)
+        except Exception as exc:
+            errors.append(route+': '+str(exc)[:110])
+    raise ValueError('; '.join(errors))
 
 
 def date_text(s):
