@@ -174,6 +174,11 @@ window.addEventListener('load',()=>{
  const hist=institutionHistory(sample);if(hist.length!==20||hist[16].total!==null||hist[19].dealer!==.5||!institutionTrendDetail(sample).includes('19 / 20'))throw Error('Institutional verified dates and gaps');
  research={records:{ownership:{'2330':[{date:commonDays[1],small50:20,large400:60,large1000:45},{date:commonDays[0],small50:21,large400:59,large1000:44},{date:'2099-01-01',small50:20,large400:60,large1000:45},{date:commonDays[2],small50:80,large400:60,large1000:45}]}}};
  const own=ownershipHistory(sample);if(own.length!==2||own[0].date!==commonDays[0]||!ownershipDetail(sample).includes('chipHistoryChart'))throw Error('Ownership sorted dates and validation');
+ const fs=flowWindowStats(hist,3,'total');if(!fs||fs.sum!==6||fs.streak!==3||flowWindowStats(hist,5,'total')!==null)throw Error('Flow rank gap handling');
+ const past=new Date(lastDate.slice(0,7)+'-01T00:00:00Z');past.setUTCMonth(past.getUTCMonth()-1);const pastMonth=past.toISOString().slice(0,7);
+ research.records.revenue_history_twse={'2330':[{period:pastMonth,revenue_k:250000,yoy:12,mom:4},{period:lastDate.slice(0,7),revenue_k:999999},{period:'2099-01',revenue_k:999999}]};
+ if(revenueHistoryRows(sample).length!==1||!revenueTrendDetail(sample).includes('2.50'))throw Error('Revenue date exclusion or unit conversion');
+ if(priceAlertState({direction:'above',price:100},{date:lastDate,close:100},lastDate,'live')!=='符合警示'||priceAlertState({direction:'below',price:100},{date:lastDate,close:101},lastDate,'live')!=='尚未達標'||priceAlertState({direction:'above',price:100},{date:'2000-01-01',close:150},lastDate,'live')!=='待正式行情'||priceAlertState({direction:'above',price:100},{date:lastDate,close:150},lastDate,'demo')!=='待正式行情')throw Error('Alert threshold or stale/demo exclusion');
  data=dSaved;credit=cSaved;research=rSaved;
  const prefs=JSON.parse(localStorage.getItem('stock.chart.preferences'));if(prefs.period!=='day'||prefs.indicator!=='momentum')throw Error('Chart preferences');
 
@@ -181,6 +186,9 @@ window.addEventListener('load',()=>{
  $('detailBackSearch').click();if(!$('recentStocks').querySelector('[data-search-code="2330"]'))throw Error('Recent search missing');$('clearRecentSearch').click();if(recentSearches().length)throw Error('Clear recent search');$('globalClose').click();if(!$('detail').classList.contains('open'))throw Error('Search back to stock');
  const hadWatch=watch.has('2330');watch.add('2330');go('watch');if(!$('watchTable').querySelector('.watchSpark'))throw Error('Watchlist sparkline');
  if(!setWatchGroup('2330',1))throw Error('Group save');document.querySelector('[data-watch-group="1"]').click();if(!$('watchTable').querySelector('[data-watch-assign="2330"]'))throw Error('Watch group filtering');$('watchGroupName').value='測試名單';$('watchGroupRename').click();if(!watchGroupPrefs().names.includes('測試名單'))throw Error('Group rename');
+ const oldAlerts=priceAlertRules();$('alertStock').value='2330';$('alertDirection').value='above';$('alertPrice').value='123.45';$('alertSave').click();if(!priceAlertRules().some(r=>r.code==='2330'&&r.price===123.45))throw Error('Save price alert');
+ const alertIdx=priceAlertRules().findIndex(r=>r.code==='2330'&&r.direction==='above');$('alertTable').querySelector('[data-alert-delete="'+alertIdx+'"]').click();if(priceAlertRules().some(r=>r.code==='2330'&&r.direction==='above'))throw Error('Delete price alert');
+ saveAlerts(oldAlerts);renderPriceAlerts();
  setWatchGroup('2330',0);document.querySelector('[data-watch-group="0"]').click();if(!hadWatch)watch.delete('2330');
  $('closeDetail').click();data=savedData;selectionCache=null;go('home');
  const originalData=data,originalResearch=research;

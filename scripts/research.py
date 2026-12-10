@@ -126,6 +126,48 @@ def merge_revenue(*datasets):
             if c not in out or v['period']>=out[c]['period']:out[c]=v
     return out
 
+def revenue_history_merge(old,datasets,target,observed):
+    periods=[target]
+    for _ in range(11):periods.append(previous_month(periods[-1]))
+    allowed=set(periods);out={}
+    def insert(c,q):
+        if not re.fullmatch(r'[1-9][0-9]{3}',c) or not isinstance(q,dict):return
+        p=q.get('period');v=q.get('revenue_k')
+        if p not in allowed or not isinstance(v,(int,float)) or not math.isfinite(v):return
+        safe={k:q.get(k) if isinstance(q.get(k),(int,float)) and math.isfinite(q[k]) else None for k in ('revenue_k','yoy','mom')}
+        out.setdefault(c,{})[p]={'period':p,**safe,'observed':q.get('observed') or observed}
+    for c,rows in (old or {}).items():
+        if isinstance(rows,list):
+            for q in rows:insert(c,q)
+    for dataset in datasets:
+        for c,q in dataset.items():insert(c,q)
+    return {c:[rows[p] for p in sorted(rows)] for c,rows in out.items()}
+
+def revenue_history_data(prior,key,datasets,target):
+    name='revenue_history_'+key
+    old=prior.get('records',{}).get(name,{})
+    if not isinstance(old,dict):old={}
+    prev=prior.get('status',{}).get(name,{})
+    today=now().date().isoformat()
+    history=revenue_history_merge(old,datasets,target,today)
+    periods=[target]
+    for _ in range(11):periods.append(previous_month(periods[-1]))
+    coverage={p:sum(any(q['period']==p for q in rows) for rows in history.values()) for p in periods}
+    minimum=500 if key=='twse' else 300
+    missing=[p for p in periods[1:] if coverage[p]<minimum]
+    errors=[];attempted=prev.get('attempted_period')
+    # One additional historical month per market per day, bounded official requests.
+    if missing and prev.get('attempted_on')!=today:
+        attempted=missing[0];extra=[]
+        for part in (0,1):
+            try:
+                rows,url=fetch_month(attempted,'sii' if key=='twse' else 'otc',part)
+                extra.append(rows)
+            except Exception as exc:errors.append(str(exc)[:160])
+        history=revenue_history_merge(history,extra,target,today)
+        coverage={p:sum(any(q['period']==p for q in rows) for rows in history.values()) for p in periods}
+    return history,{'ok':bool(history),'count':len(history),'target_period':target,'period_counts':coverage,'complete_months':sum(v>=minimum for v in coverage.values()),'attempted_on':today if missing else prev.get('attempted_on'),'attempted_period':attempted,'errors':errors or (prev.get('errors',[]) if prev.get('attempted_on')==today else []),'source':'https://mopsov.twse.com.tw/nas/t21/','fetched':now().isoformat(timespec='seconds')}
+
 def fund_quotes(date,key,prior):
     # Separate research-only quote index. Never feed ETFs into trading or selection.
     name='TWSE' if key=='twse' else 'TPEX'
@@ -276,6 +318,10 @@ def run():
                         extra.append(rows);sources_used.append(source)
                     except Exception as exc:errors.append(str(exc)[:150])
             merged=merge_revenue(merged,*extra)
+            hk=key.removeprefix('revenue_')
+            name='revenue_history_'+hk
+            records[name],status[name]=revenue_history_data(prior,hk,[old,current,*extra],target)
+            print(name,status[name],flush=True)
             records[key]=merged
             st=status[key];st.update({'count':len(merged),'target_period':target,'target_count':sum(v['period']==target for v in merged.values()),'latest_period':max((v['period'] for v in merged.values()),default=None),'month_sources':sources_used,'month_errors':errors})
             if any(extra):
@@ -328,7 +374,11 @@ def selftest():
     n={'code':'2330','date':'2026-12-04','time':'120000','title':'測試公告'}
     assert merge_announcements([n],[n],'2026-12-10')==[n]
     assert not merge_announcements([dict(n,date='2020-01-01')],[],'2026-12-10')
-    print('Research metadata, ownership and announcement archive tests passed')
+    hist=revenue_history_merge({'2330':[{'period':'2026-10','revenue_k':100,'observed':'2026-11-10'},{'period':'2020-01','revenue_k':20}]},[{'2330':{'period':'2026-11','revenue_k':150,'yoy':10}},{'2330':{'period':'2027-01','revenue_k':1000}}],'2026-11','2026-12-11')
+    assert [q['period'] for q in hist['2330']]==['2026-10','2026-11']
+    assert hist['2330'][0]['observed']=='2026-11-10' and hist['2330'][1]['mom'] is None
+    assert revenue_history_merge({},[{'2330':{'period':'2026-11','revenue_k':float('nan')}}],'2026-11','2026-12-11')=={}
+    print('Research metadata, ownership, revenue history and announcement archive tests passed')
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--self-test',action='store_true');a=p.parse_args()
     selftest() if a.self_test else run()
