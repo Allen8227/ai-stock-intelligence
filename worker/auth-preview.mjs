@@ -42,6 +42,17 @@ const assetNames=new Set(['data.json','research.json','credit.json','risk.json',
 async function asset(env,url,path){const u=new URL(url);u.pathname=path;u.search='';const r=await env.ASSETS.fetch(new Request(u));const headers=new Headers(r.headers);for(const [k,v] of Object.entries(H))headers.set(k,v);headers.delete('etag');headers.delete('last-modified');return new Response(r.body,{status:r.status,headers})}
 export async function handle(req,env){
  const u=new URL(req.url),p=u.pathname,m=req.method;
+ // Only public branding assets and the existing login form are exposed.
+ // Strip known campaign tracking without dropping functional parameters.
+ if((m==='GET'||m==='HEAD')&&['/share','/v19/','/v19/platform/'].includes(p)){
+  let changed=false;for(const k of [...u.searchParams.keys()])if(/^utm_/i.test(k)||['fbclid','gclid'].includes(k.toLowerCase())){u.searchParams.delete(k);changed=true}
+  if(changed)return redir(p+u.search);
+ }
+ if((p==='/share'||p==='/share-card.png')&&(m==='GET'||m==='HEAD')){
+  const r=await asset(env,u,p==='/share'?'/v19/':'/v19/share-card.png');
+  const headers=new Headers(r.headers);if(p==='/share-card.png')headers.set('content-type','image/png');
+  return new Response(m==='HEAD'?null:r.body,{status:r.status,headers});
+ }
  if((p==='/'||p==='/index.html')&&(m==='GET'||m==='HEAD'))return redir('/v19/platform/');
  if(p==='/v19'&&(m==='GET'||m==='HEAD'))return redir('/v19/');
  if(!p.startsWith('/v19/'))return json({error:'請透過會員入口登入'},401);

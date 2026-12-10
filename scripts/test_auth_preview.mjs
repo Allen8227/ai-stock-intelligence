@@ -36,6 +36,14 @@ for(const path of ['/data.json','/index.html','/selection.js','/v19/cloud-worksp
  const res=await handle(req(path,'GET',null,true),env);assert([303,401,404].includes(res.status),path);
 }
 assert.equal((await handle(req('/v19/'),env)).status,200);
+for(const p of ['/share','/share-card.png']){for(const method of ['GET','HEAD']){const res=await handle(req(p,method),env);assert.equal(res.status,200);if(method==='HEAD')assert.equal(await res.text(),'');assert(!res.headers.has('set-cookie'))}}
+for(const [p,expected] of [['/?utm_source=chatgpt.com','/v19/platform/'],['/share?utm_source=chatgpt.com&utm_medium=test','/share'],['/v19/?error=workspace&utm_source=chatgpt.com','/v19/?error=workspace'],['/v19/platform/?utm_source=chatgpt.com','/v19/platform/']]){const res=await handle(req(p),env);assert.equal(res.status,303);assert.equal(res.headers.get('location'),expected)}
+const shareMeta=fs.readFileSync(new URL('../site/v19/index.html',import.meta.url),'utf8'),platformMeta=fs.readFileSync(new URL('../site/index.html',import.meta.url),'utf8');
+for(const html of [shareMeta,platformMeta]){assert(html.includes('property="og:title" content="AI STOCK INTELLIGENCE"'));assert(html.includes('property="og:description" content="智慧選股｜法人籌碼｜技術分析｜量化研究"'));assert(html.includes('property="og:image" content="https://ai-stock-intelligence.ai-future.workers.dev/share-card.png"'));assert(!/property="og:[^"]+" content="[^"]*(chatgpt|V1\\.8\\.1)/i.test(html))}
+const png=fs.readFileSync(new URL('../site/v19/share-card.png',import.meta.url));assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');assert.equal(png.readUInt32BE(16),600);assert.equal(png.readUInt32BE(20),315);
+assert(shareMeta.includes('id="shareLogin"'));assert(platformMeta.includes('id="shareDesktop"')&&platformMeta.includes('id="shareMobile"'));
+assert.equal((await handle(req('/v19/share-card.png'),env)).status,401);
+console.log('Clean share URL, public branding, preview metadata, image, HEAD and private-data isolation passed');
 assert.equal((await handle(req('/v19/portal.js'),env)).status,200);
 const health=await handle(req('/v19/api/health'),env);assert.equal(health.status,200);assert.equal((await health.json()).upstream,'OK');
 assert.equal((await handle(req('/v19/platform/'),env)).status,303);
