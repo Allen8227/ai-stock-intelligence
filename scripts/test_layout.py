@@ -153,8 +153,13 @@ window.addEventListener('load',()=>{
  const ma=document.querySelector('[data-chart-ma="5"]');ma.checked=false;ma.dispatchEvent(new Event('change'));if(chartMAs.has(5))throw Error('MA toggle');ma.checked=true;ma.dispatchEvent(new Event('change'));
  $('chartFocus').click();if(!$('detail').classList.contains('chartFocus'))throw Error('Chart focus');$('chartFocus').click();
  if(innerWidth<=900){const rect=$('detail').querySelector('.modal').getBoundingClientRect();if(rect.width<innerWidth-3||rect.height<innerHeight-3)throw Error('Mobile detail not full screen')}
+ const bb=$('chartBands');bb.checked=true;bb.dispatchEvent(new Event('change'));if(!graph.querySelector('[data-band]')||!$('volumeChart').querySelector('[data-chart-cursor]'))throw Error('Chart bands and volume synchronization');bb.checked=false;bb.dispatchEvent(new Event('change'));
+ if(!$('volumeInfo').textContent.includes('張'))throw Error('Volume readout');
  const prefs=JSON.parse(localStorage.getItem('stock.chart.preferences'));if(prefs.period!=='day'||prefs.indicator!=='momentum')throw Error('Chart preferences');
 
+ $('detailBackSearch').click();$('globalQuery').value='2330';renderGlobalSearch();const result=$('globalResults').querySelector('[data-search-code="2330"]');if(!result)throw Error('Search result');result.click();
+ $('detailBackSearch').click();if(!$('recentStocks').querySelector('[data-search-code="2330"]'))throw Error('Recent search missing');$('clearRecentSearch').click();if(recentSearches().length)throw Error('Clear recent search');$('globalClose').click();if(!$('detail').classList.contains('open'))throw Error('Search back to stock');
+ const hadWatch=watch.has('2330');watch.add('2330');go('watch');if(!$('watchTable').querySelector('.watchSpark'))throw Error('Watchlist sparkline');if(!hadWatch)watch.delete('2330');
  $('closeDetail').click();data=savedData;selectionCache=null;go('home');
  const originalData=data,originalResearch=research;
  data={...data,mode:'live'};research={records:{master_twse:{'2330':{sector:'半導體',name:'台積電'},'1111':{sector:'水泥',name:'測試公司'}},search_funds_twse:{'00919':{code:'00919',name:'測試基金',market:'TWSE',date:data.date,close:20,volume:10,pct:1}}}};
