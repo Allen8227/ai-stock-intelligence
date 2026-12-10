@@ -74,8 +74,16 @@ window.addEventListener('load',()=>{
    document.querySelector('.mobileDock [data-view="home"]').click();if(view!=='home'||document.getElementById('mobileMore').classList.contains('active'))throw Error('Dock routing');
  }else{
    if(getComputedStyle(side).display==='none'||getComputedStyle(dock).display!=='none')throw Error('Desktop navigation');
-   const e=document.getElementById('homeE').getBoundingClientRect(),brief=document.getElementById('homeBrief').getBoundingClientRect();if(Math.abs(e.top-brief.top)>2||e.right>brief.left+1)throw Error('Desktop hero grid');
+   setHomeFocus('performance');const e=document.getElementById('homeE').getBoundingClientRect(),brief=document.getElementById('homeBrief').getBoundingClientRect();if(Math.abs(e.top-brief.top)>2||e.right>brief.left+1)throw Error('Desktop hero grid');
  }
+ for(const [focus,id] of [['buy','recommendPanel'],['holding','holdingDecisionPanel'],['market','dailyRadar'],['performance','strategyCompare']]){
+   document.querySelector('[data-home-focus-choice="'+focus+'"]').click();
+   if(getComputedStyle(document.getElementById(id)).display==='none')throw Error('Home focus unavailable '+focus);
+   for(const [other,otherId] of [['buy','recommendPanel'],['holding','holdingDecisionPanel'],['market','dailyRadar'],['performance','strategyCompare']])if(other!==focus&&getComputedStyle(document.getElementById(otherId)).display!=='none')throw Error('Home focus leak '+other);
+   if(document.querySelectorAll('[data-home-focus-choice][aria-pressed="true"]').length!==1)throw Error('Home focus active state');
+   if(document.documentElement.scrollWidth>innerWidth+2)throw Error('Home focus overflow '+focus);
+ }
+ setHomeFocus('performance');
  for(const k of ['A','B','C','D','E']){
    document.querySelector('[data-home-strategy="'+k+'"]').click();
    const a=homeAccount();if(homeStrategy!==k||a.id!==k||!document.getElementById('homeStrategyTitle').textContent.startsWith(k+' 策略'))throw Error('Strategy switch '+k);
@@ -121,7 +129,7 @@ window.addEventListener('load',()=>{
    const expected=fixtureRows.filter(r=>r.volume>=v*1000&&Number.isFinite(r.institution)&&r.institution>=n*1000).map(r=>r.code).sort().join(',');
    if(filter().map(r=>r.code).sort().join(',')!==expected||$('radarMinLots').value!==String(v)||$('radarInstLots').value!==String(n))throw Error('Volume/institution controls '+v+'/'+n);
  }
- go('home');$('radarPrice').click();$('radarInstLots').value='7500';$('radarInstLots').dispatchEvent(new Event('change',{bubbles:true}));
+ go('home');setHomeFocus('market');$('radarPrice').click();$('radarInstLots').value='7500';$('radarInstLots').dispatchEvent(new Event('change',{bubbles:true}));
  if(radarMode!=='inst'||$('scanInstLots').value!=='7500'||!$('radarInst').classList.contains('active'))throw Error('Radar threshold must activate institution mode');
  window.StockWorkspace.applyCloudPrefs({watchlist:[...watch],min_lots:5000});if(instLots!==7500)throw Error('Member preferences reset institution tier');
  data=savedData;credit=savedCredit;selectionCache=null;setMinLots(savedMin);setInstLots(savedInst);
