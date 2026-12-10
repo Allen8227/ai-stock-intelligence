@@ -160,6 +160,7 @@ def fund_quotes(date,key,prior):
         return previous,{'ok':False,'date':oldstatus.get('date'),'count':len(previous),'current_count':sum(x.get('date')==date for x in previous.values()),'fetched':oldstatus.get('fetched'),'source':url,'error':str(e)[:180]}
 
 TDCC='https://openapi.tdcc.com.tw/v1/opendata/1-5'
+TDCC_CSV='https://opendata.tdcc.com.tw/getOD.ashx?id=1-5'
 def merge_announcements(old,current,today):
     cutoff=(date.fromisoformat(today)-timedelta(days=180)).isoformat()
     records={}
@@ -167,11 +168,28 @@ def merge_announcements(old,current,today):
         if cutoff<=n.get('date','')<=today and n.get('code') and n.get('title'):
             records[(n['code'],n['date'],n.get('time',''),n['title'])]=n
     return sorted(records.values(),key=lambda x:(x['date'],x.get('time','')),reverse=True)[:6000]
+def tdcc_csv_rows(raw):
+    for encoding in ('utf-8-sig','cp950','big5'):
+        try: text=raw.decode(encoding);break
+        except UnicodeDecodeError:continue
+    else: raise ValueError('TDCC CSV encoding not recognized')
+    reader=csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames or not {'資料日期','證券代號','持股分級'}.issubset({k.strip() for k in reader.fieldnames}):
+        raise ValueError('TDCC CSV header not recognized')
+    return list(reader)
+
+def fetch_tdcc_csv():
+    req=urllib.request.Request(TDCC_CSV,headers={'User-Agent':'Mozilla/5.0 TaiwanStockResearch/1.0','Accept':'text/csv,*/*'})
+    with urllib.request.urlopen(req,timeout=35) as f: raw=f.read(20_000_001)
+    if len(raw)>20_000_000:raise ValueError('TDCC CSV exceeds limit')
+    return tdcc_csv_rows(raw)
+
 def ownership_snapshot(rows,today):
     grouped={}
     for r in rows:
-        c=code(r); d=dateval(first(r,'資料日期','DataDate','Date')); level=number(first(r,'持股分級','HoldingLevel','ShareholdingLevel'))
-        proportion=number(first(r,'占集保庫存數比例%','佔集保庫存數比例%','占集保庫存數比例','Proportion','Percentage'))
+        if not isinstance(r,dict):continue
+        c=code(r) or str(first(r,'Securities Code','stockNo','stockId','stockCode') or '').strip(); d=dateval(first(r,'資料日期','DataDate','Date','data_date')); level=number(first(r,'持股分級','HoldingLevel','ShareholdingLevel','Securities Holding Range','holding_range'))
+        proportion=number(first(r,'占集保庫存數比例%','佔集保庫存數比例%','占集保庫存數比例','Proportion','Percentage','Percentage of Centrally Deposited Securities','percentage_of_centrally_deposited_securities'))
         if not re.fullmatch(r'[1-9][0-9]{3}',c) or not d or d>today or level not in range(1,16) or proportion is None or not math.isfinite(proportion) or not 0<=proportion<=100:continue
         key=(d,c); levels=grouped.setdefault(key,{})
         if level in levels and levels[level]!=proportion:levels[0]=None
@@ -189,18 +207,29 @@ def ownership_data(prior):
     prev=prior.get('status',{}).get('ownership',{})
     today=now().date().isoformat()
     if prev.get('ok') and str(prev.get('fetched',''))[:10]==today and old:return old,prev
+    source=TDCC_CSV;errors=[]
     try:
-        rows=get(TDCC)
-        if not isinstance(rows,list):raise ValueError('TDCC non-list response')
-        d,parsed=ownership_snapshot(rows,today)
-        if len(parsed)<500:raise ValueError('TDCC insufficient verified coverage '+str(len(parsed)))
+        # The official downloadable CSV is documented by the open-data catalog.
+        # Try the documented JSON endpoint if CSV fails validation.
+        for url,fetch in [(TDCC_CSV,fetch_tdcc_csv),(TDCC,lambda:get(TDCC))]:
+            try:
+                rows=fetch()
+                if isinstance(rows,dict):rows=rows.get('data') or rows.get('records')
+                if not isinstance(rows,list):raise ValueError('TDCC non-list response')
+                d,parsed=ownership_snapshot(rows,today)
+                if len(parsed)<500:raise ValueError('TDCC insufficient verified coverage '+str(len(parsed)))
+                if prev.get('date') and d<prev['date']:raise ValueError('TDCC stale snapshot')
+                source=url;break
+            except Exception as exc:
+                errors.append(url+': '+str(exc)[:160])
+        else:raise ValueError(' | '.join(errors))
         result=dict(old)
         for c,v in parsed.items():
             hist={q['date']:q for q in old.get(c,[]) if q.get('date')<=today}
             hist[d]=v;result[c]=[hist[k] for k in sorted(hist)[-12:]]
-        return result,{'ok':True,'date':d,'count':len(parsed),'fetched':now().isoformat(timespec='seconds'),'source':TDCC}
+        return result,{'ok':True,'date':d,'count':len(parsed),'fetched':now().isoformat(timespec='seconds'),'source':source}
     except Exception as exc:
-        return old,{'ok':False,'date':prev.get('date'),'count':prev.get('count',0),'fetched':prev.get('fetched'),'source':TDCC,'error':str(exc)[:180]}
+        return old,{'ok':False,'date':prev.get('date'),'count':prev.get('count',0),'fetched':prev.get('fetched'),'source':source,'error':str(exc)[:420]}
 
 def run():
     path=SITE/'research.json'
@@ -289,6 +318,13 @@ def selftest():
     d,hold=ownership_snapshot(tdcc,'2026-12-10')
     assert d=='2026-12-04' and hold['2330']['small50']==40 and hold['2330']['large400']==45 and hold['2330']['large1000']==30
     assert not ownership_snapshot(tdcc[:-1],'2026-12-10')[1]
+    raw='資料日期,證券代號,持股分級,人數,股數,占集保庫存數比例%\n20261204,2330 ,1,100,1000,1.23\n'.encode('utf-8-sig')
+    assert tdcc_csv_rows(raw)[0]['證券代號'].strip()=='2330'
+    try:tdcc_csv_rows(b'<html>error</html>');assert False
+    except ValueError:pass
+    from unittest.mock import patch
+    with patch(__name__+'.fetch_tdcc_csv',return_value=tdcc),patch(__name__+'.get',return_value=tdcc):
+        _,status=ownership_data({});assert not status['ok'] and 'coverage' in status['error']
     n={'code':'2330','date':'2026-12-04','time':'120000','title':'測試公告'}
     assert merge_announcements([n],[n],'2026-12-10')==[n]
     assert not merge_announcements([dict(n,date='2020-01-01')],[],'2026-12-10')

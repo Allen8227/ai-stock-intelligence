@@ -165,6 +165,16 @@ window.addEventListener('load',()=>{
  const model=comparableStockSeries([{code:'2330',name:'A',quote:quoteFixture},{code:'2317',name:'B',quote:{...quoteFixture,bars:bars.map(b=>[b[0],...b.slice(1,5).map(x=>x*2),b[5]])}}],20);
  if(!model||model.days.length!==20||model.sets.some(s=>s.points[0].value!==0)||Math.abs(model.sets[0].points.at(-1).value-model.sets[1].points.at(-1).value)>1e-8)throw Error('Common date normalized comparisons');
  if(comparableStockSeries([{code:'2330',quote:quoteFixture},{code:'2317',quote:{...quoteFixture,date:'2020-01-01'}}],20)!==null)throw Error('Stale quote comparison');
+ const riskStats=priceRiskStats([{value:0},{value:10},{value:-5},{value:5}]);if(Math.abs(riskStats.draw-(-13.63636363636))>1e-7||riskStats.ret!==5||!Number.isFinite(riskStats.vol))throw Error('Price risk statistics');
+ if(priceRiskStats([{value:0},{value:-100}])!==null)throw Error('Invalid price risk');
+ const dSaved=data,cSaved=credit,rSaved=research;const commonDays=bars.slice(-20).map(b=>b[0]),lastDate=commonDays.at(-1);
+ data={...data,mode:'live',date:lastDate,stocks:[{code:'0050',bars}]};
+ const key='inst_twse';credit={history_days:{[key]:commonDays.filter((_,i)=>i!==16)},history:{[key+':2330']:commonDays.map(date=>({date,total:2000,foreign:1000,trust:500,dealer:500}))}};
+ const sample={code:'2330',market:'TWSE',date:lastDate};
+ const hist=institutionHistory(sample);if(hist.length!==20||hist[16].total!==null||hist[19].dealer!==.5||!institutionTrendDetail(sample).includes('19 / 20'))throw Error('Institutional verified dates and gaps');
+ research={records:{ownership:{'2330':[{date:commonDays[1],small50:20,large400:60,large1000:45},{date:commonDays[0],small50:21,large400:59,large1000:44},{date:'2099-01-01',small50:20,large400:60,large1000:45},{date:commonDays[2],small50:80,large400:60,large1000:45}]}}};
+ const own=ownershipHistory(sample);if(own.length!==2||own[0].date!==commonDays[0]||!ownershipDetail(sample).includes('chipHistoryChart'))throw Error('Ownership sorted dates and validation');
+ data=dSaved;credit=cSaved;research=rSaved;
  const prefs=JSON.parse(localStorage.getItem('stock.chart.preferences'));if(prefs.period!=='day'||prefs.indicator!=='momentum')throw Error('Chart preferences');
 
  $('detailBackSearch').click();$('globalQuery').value='2330';renderGlobalSearch();const result=$('globalResults').querySelector('[data-search-code="2330"]');if(!result)throw Error('Search result');result.click();

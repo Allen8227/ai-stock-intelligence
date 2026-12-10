@@ -158,7 +158,7 @@ def historical_institution(prices,history,days):
                     values=dated_ot_inst(get('https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade?'+q),date)
                 for code,row in values.items():
                     k=key+':'+code;prev={v['date']:v for v in history.get(k,[])}
-                    prev[date]={'date':date,'total':row['total'],'foreign':row['foreign'],'trust':row['trust']}
+                    prev[date]={'date':date,'total':row['total'],'foreign':row['foreign'],'trust':row['trust'],'dealer':row['dealer']}
                     history[k]=[prev[d] for d in sorted(prev)[-20:]]
                 done.add(date);fetched+=1
             except Exception as e:errors.append(date+': '+str(e)[:450])
@@ -210,10 +210,11 @@ def run():
     if path.exists():
         old=json.loads(path.read_text(encoding='utf-8'));history=old.get('history',{});days=old.get('history_days',{})
     for key in ('inst_twse','inst_tpex'):
-        if status[key]['ok']:days[key]=sorted(set(days.get(key,[]))|{date})[-20:]
+        if not (status[key].get('ok') is True and status[key].get('date')==date):continue
+        days[key]=sorted(set(days.get(key,[]))|{date})[-20:]
         for c,row in records[key].items():
             k=key+':'+c; prev={v['date']:v for v in history.get(k,[])}
-            prev[date]={'date':date,'total':row['total'],'foreign':row['foreign'],'trust':row['trust']}
+            prev[date]={'date':date,'total':row['total'],'foreign':row['foreign'],'trust':row['trust'],'dealer':row['dealer']}
             history[k]=[prev[d] for d in sorted(prev)[-20:]]
     report=historical_institution(prices,history,days)
     save_json(path,{'date':date,'updated':now().isoformat(timespec='seconds'),'records':records,'status':status,'history':history,'history_days':days,'history_status':report})
