@@ -55,7 +55,7 @@ class ReportParser(HTMLParser):
             self.row.append(' '.join(self.cell).strip());self.cell=None
         if tag=='tr' and self.row is not None:
             self.rows.append(self.row);self.row=None;self.cell=None
-def report_parse(html,key,date,as_of=None):
+def report_parse(html,key,date,as_of=None,diagnostic=None):
     p=ReportParser();p.feed(html);body=' '.join(p.text)
     notice=key=='notice_twse'
     heading='公布注意有價證券資訊' if notice else '公布處置有價證券資訊'
@@ -64,17 +64,19 @@ def report_parse(html,key,date,as_of=None):
     range_text=match.group(1)
     range_text=re.sub(r'(\d{3,4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日',r'\1/\2/\3',range_text)
     ds=dates_in(range_text)
+    if diagnostic is not None:diagnostic['report_range']=ds[:2]
     if len(ds)<2 or ds[0]!=date or ds[1]<date:raise ValueError('Official report date mismatch')
     if notice and (ds[0]!=date or ds[1]!=date):raise ValueError('Notice query not exact day')
     if not notice:
         stamp=re.search(r'資訊更新日期\s*[：:]\s*(\d{3,4}[/.-]\d{1,2}[/.-]\d{1,2})',date_text(body))
         published=parsedate(stamp.group(1)) if stamp else None
+        if diagnostic is not None:diagnostic['report_updated_date']=published
         local=as_of or now()
         next_day=(dt.date.fromisoformat(date)+dt.timedelta(days=1)).isoformat()
         # A dated report refreshed after midnight may still cover the preceding trading session.
         # Never infer completeness from a missing stamp, older report or an arbitrary later day.
         cross_midnight=published==next_day and local.date().isoformat()==next_day and local.time()<dt.time(8,45)
-        if published!=date and not cross_midnight:raise ValueError('Disposition report update day unverified')
+        if published!=date and not cross_midnight:raise ValueError('Disposition report update day unverified: stamp='+str(published)+'; expected='+date)
         if ds[1]<=date:raise ValueError('Disposition range does not cover upcoming day')
     rows=[];header=False
     for row in p.rows:
@@ -92,7 +94,7 @@ def report_parse(html,key,date,as_of=None):
     if any(not re.fullmatch(r'\d+[A-Za-z]?',str(x['Code']).strip()) or not parsedate(x['Date']) for x in rows):raise ValueError('Official report row validation failed')
     if notice and any(parsedate(x['Date'])!=date for x in rows):raise ValueError('Official notice contains wrong date')
     return parse(rows,key,date)
-def report_fetch(key,date):
+def report_fetch(key,date,attempts=None):
     end=(dt.date.fromisoformat(date)+dt.timedelta(days=1)).isoformat()
     path='notice' if key=='notice_twse' else 'punish'
     params={'response':'html','startDate':date.replace('-',''),'endDate':(date if path=='notice' else end).replace('-','')}
@@ -100,12 +102,17 @@ def report_fetch(key,date):
     # Both official report routes must independently pass the same date and row validation.
     for route in ('/rwd/zh/announcement/','/announcement/'):
         url='https://www.twse.com.tw'+route+path+'?'+urllib.parse.urlencode(params)
+        diagnostic={'source':url,'expected_date':date}
+        if attempts is not None:attempts.append(diagnostic)
         try:
             req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 TaiwanMarketResearch/1.0','Accept':'text/html','Cache-Control':'no-cache'})
             with urllib.request.urlopen(req,timeout=25) as f:html=f.read().decode('utf-8-sig')
-            return (*report_parse(html,key,date),url)
+            result=report_parse(html,key,date,diagnostic=diagnostic)
+            diagnostic['verified']=True
+            return (*result,url)
         except Exception as exc:
-            errors.append(route+': '+str(exc)[:110])
+            diagnostic['verified']=False;diagnostic['error']=str(exc)[:200]
+            errors.append(route+': '+str(exc)[:170])
     raise ValueError('; '.join(errors))
 
 
@@ -197,11 +204,21 @@ def run():
             records[k]=flags;status[k]={'ok':True,'latest_record':latest,'date_confirmed':latest==date,'count':len(flags),'source':url,'fetched':now().isoformat(timespec='seconds'),'rows':n}
         except Exception as e:
             records[k]={};status[k]={'ok':False,'date_confirmed':False,'count':0,'source':url,'error':str(e)[:350]}
+        attempts=[]
         if k.endswith('_twse') and not status[k].get('date_confirmed'):
             try:
-                flags,latest,n,url=report_fetch(k,date)
+                flags,latest,n,url=report_fetch(k,date,attempts)
                 records[k]={**records[k],**flags};status[k]={'ok':True,'date_confirmed':True,'latest_record':latest,'count':len(records[k]),'source':url,'fetched':now().isoformat(timespec='seconds'),'rows':n,'method':'official dated HTML report'}
-            except Exception as e:status[k]['fallback_error']=str(e)[:250]
+            except Exception as e:status[k]['fallback_error']=str(e)[:400]
+        status[k]['checked_for']=date
+        status[k]['attempted_at']=now().isoformat(timespec='seconds')
+        if attempts:status[k]['report_attempts']=attempts
+        old=same_day.get('status',{}).get(k,{})
+        if status[k].get('date_confirmed'):
+            status[k]['last_verified']={'date':date,'fetched':status[k].get('fetched'),'source':status[k].get('source'),'latest_record':status[k].get('latest_record')}
+        elif old.get('date_confirmed'):
+            status[k]['last_verified']={'date':date,'fetched':old.get('fetched'),'source':old.get('source'),'latest_record':old.get('latest_record')}
+        elif old.get('last_verified',{}).get('date')==date:status[k]['last_verified']=old['last_verified']
         if not status[k].get('date_confirmed'):
             records[k]={**same_day.get('records',{}).get(k,{}),**records[k]}
             status[k]['count']=len(records[k])
@@ -228,7 +245,12 @@ def selftest():
     try:report_parse(notice,'notice_twse','2026-12-08');assert False
     except ValueError:pass
     disposition='<h2>公布處置有價證券資訊 (115/12/07 至 115/12/08) 資訊更新日期：115/12/07</h2><table><tr><th>編號</th><th>公布日期</th><th>證券代號</th></tr><tr><td>1</td><td>*115/12/04</td><td>2330</td><td>測試</td><td>1</td><td>條件</td><td>115/12/07～115/12/10</td><td>措施</td><td>內容</td></tr></table>'
-    assert '2330' in report_parse(disposition,'disposal_twse','2026-12-07')[0]
+    diag={}
+    assert '2330' in report_parse(disposition,'disposal_twse','2026-12-07',diagnostic=diag)[0]
+    assert diag['report_updated_date']=='2026-12-07' and diag['report_range']==['2026-12-07','2026-12-08']
+    stale={}
+    try:report_parse(disposition.replace('資訊更新日期：115/12/07','資訊更新日期：115/12/06'),'disposal_twse','2026-12-07',diagnostic=stale);assert False
+    except ValueError:assert stale['report_updated_date']=='2026-12-06'
     midnight=disposition.replace('資訊更新日期：115/12/07','資訊更新日期：115年12月08日')
     assert '2330' in report_parse(midnight,'disposal_twse','2026-12-07',dt.datetime(2026,12,8,0,30))[0]
     for invalid in [dt.datetime(2026,12,7,23,59),dt.datetime(2026,12,8,8,45),dt.datetime(2026,12,9,0,30)]:
